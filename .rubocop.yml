@@ -17,6 +17,7 @@ RSpec/SpecFilePathFormat:
 
 Naming/PredicateMethod:
   AllowedMethods:
+    - expire
     - write
     - write_multi
 

@@ -89,6 +89,10 @@ module RailsFastCache
 
     private
 
+    def rails_fast_cache_expire_entries(keys, options)
+      super.tap { keys.each { |key| rails_fast_cache_near.delete_entry(key) } }
+    end
+
     def read_entry(key, **options)
       return super unless options.key?(:version)
 

@@ -5,14 +5,14 @@ module RailsFastCache
     LOCAL_CACHE = ActiveSupport::Cache::Strategy::LocalCache
     Write = Data.define(:payload, :options)
 
-    attr_accessor :rails_fast_cache_lanes
+    attr_accessor :rails_fast_cache_lanes, :rails_fast_cache_jitter
 
     def write(name, value, options = nil)
-      merged = merged_options(options)
+      merged = rails_fast_cache_merged_options(options)
       key = normalize_key(name, merged)
       if merged[:unless_exist] || !rails_fast_cache_async?
         rails_fast_cache_lanes.wait(key)
-        return super
+        return super(name, value, merged)
       end
 
       instrument(:write, key, merged) { rails_fast_cache_post(name, value, merged) }
@@ -20,15 +20,15 @@ module RailsFastCache
     end
 
     def write_multi(hash, options = nil)
-      return super unless rails_fast_cache_async?
+      merged = rails_fast_cache_merged_options(options)
+      return super(hash, merged) unless rails_fast_cache_async?
       return hash if hash.empty?
 
-      merged = merged_options(options)
       normalized = hash.transform_keys { |name| normalize_key(name, merged) }
       return rails_fast_cache_post_multi(hash, normalized, merged) if hash.size <= rails_fast_cache_lanes.capacity
 
       normalized.each_key { |key| rails_fast_cache_lanes.wait(key) }
-      super
+      super(hash, merged)
     end
 
     def delete(name, options = nil)
@@ -55,6 +55,7 @@ module RailsFastCache
     def clear(...) = rails_fast_cache_lanes.flush && super
     def cleanup(...) = rails_fast_cache_lanes.flush && super
     def delete_matched(...) = rails_fast_cache_lanes.flush && super
+    def expire_matched_page(...) = rails_fast_cache_lanes.flush && super
 
     def flush(timeout = nil) = rails_fast_cache_lanes.flush(timeout)
     def shutdown = rails_fast_cache_lanes.shutdown
@@ -76,6 +77,11 @@ module RailsFastCache
 
     private
 
+    def rails_fast_cache_expire_entries(keys, options)
+      keys.each { |key| rails_fast_cache_lanes.wait(key) }
+      super
+    end
+
     def rails_fast_cache_land_chunk(chunk, options)
       if chunk.one?
         key, write = chunk.first
@@ -95,6 +101,12 @@ module RailsFastCache
       @rails_fast_cache_async = false
     end
 
+    def merged_options(call_options) = rails_fast_cache_jitter.mark_exact(super, call_options)
+
+    def rails_fast_cache_merged_options(options)
+      rails_fast_cache_jitter.apply(merged_options(options))
+    end
+
     def rails_fast_cache_wait(name, options) = rails_fast_cache_lanes.wait(normalize_key(name, merged_options(options)))
 
     def rails_fast_cache_post_multi(hash, normalized, options)
@@ -109,7 +121,7 @@ module RailsFastCache
       entry = ActiveSupport::Cache::Entry.new(value, **options, version: normalize_version(name, options))
       payload = serialize_entry(entry, **options, compress: false)
       local_cache&.write_entry(key, payload) if respond_to?(:local_cache, true)
-      rails_fast_cache_lanes.post(key, Write.new(payload, options))
+      rails_fast_cache_lanes.post(key, Write.new(payload, rails_fast_cache_jitter.lane_options(options)))
     end
 
     def rails_fast_cache_compress(payload, options)

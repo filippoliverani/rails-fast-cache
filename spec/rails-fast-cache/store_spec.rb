@@ -176,6 +176,14 @@ describe RailsFastCache, '.store' do
     end
   end
 
+  describe 'loading the gem' do
+    it 'does not load Active Job' do
+      script = 'require "rails-fast-cache"; print defined?(ActiveJob).inspect'
+
+      expect(Open3.capture2e(RbConfig.ruby, '-Ilib', '-e', script).first).to eq('nil')
+    end
+  end
+
   describe 'per-instance isolation' do
     let(:store) { described_class.store(:file_store, 'tmp/cache/') }
     let(:other_store) { described_class.store(:file_store, 'tmp/cache/') }

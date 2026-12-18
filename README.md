@@ -38,6 +38,7 @@ That's the whole setup. Every option `config.cache_store` accepts works here, pa
 
 - Ruby 3.2+
 - Rails 7.1+
+- Rails 8.1+ for `RailsFastCache::ExpireJob`
 - MessagePack serializers for any custom class you cache
 
 ## Configuration
@@ -84,6 +85,98 @@ The other keys of `near_cache:` go to `ActiveSupport::Cache::MemoryStore`, so `s
 
 `read_multi` and `fetch_multi` answer the keys the process holds from memory and ask the backend for the rest in one call. A value they get from the backend stays in memory for `expires_in` seconds, or for the store's own `expires_in` when that is shorter, even when the entry was due to expire on the backend sooner.
 
+## Expiring instead of deleting
+
+Deleting a hot key sends every reader to recompute it at once. Expiring it keeps the old value in the backend for `race_condition_ttl` seconds: the first `fetch` with `race_condition_ttl` recomputes, and the other readers get the old value until it is done.
+
+```ruby
+Rails.cache.expire('products/42', race_condition_ttl: 10)                 # => true when an entry was expired or deleted
+Rails.cache.expire_multi(%w[products/1 products/2], race_condition_ttl: 10) # => 2
+Rails.cache.expire_matched('views/products*', race_condition_ttl: 10)      # => number of entries expired
+Rails.cache.expire_matched('views/*', race_condition_ttl: 10) { |key| key.end_with?('/en') }
+cursor, count = Rails.cache.expire_matched_page('views/*', { race_condition_ttl: 10 }, cursor: nil)
+```
+
+- `race_condition_ttl` comes from the call or from the store's options. The entry stays in the backend for twice that long, as Rails does when it serves a stale entry.
+- Without a `race_condition_ttl` of at least one second the entry is deleted, since readers that pass no `race_condition_ttl` would delete it on their first read anyway. Rails rounds it down to whole seconds, and so does `expire`.
+- An entry that is already expired is left alone, so expiring it twice does not keep the old value longer.
+- An entry the store cannot decode, like a raw counter, is deleted.
+- The matcher is a glob string. The store's namespace is added to it, and the block gets each key without the namespace.
+- `expire_matched_page` returns the cursor of the next page and the count. Pass `cursor: nil` to start; a `nil` cursor back means the walk is done. The cursor is opaque.
+- On Redis, errors from the Lua script and from `SCAN` raise, as `delete_matched` does. Deleting, and reading and rewriting each entry, go through Rails' failsafe as `delete` does: the store's error handler gets the error and the entry counts as not expired.
+- Expiring waits for the key's queued writes, and `expire_matched` waits for all of them.
+- The calling process drops its near cache copy and its request-local copy. Other processes keep their near cache copy until the near cache `expires_in` passes.
+
+| Backend | By key | By glob |
+|---|---|---|
+| Redis | in place, one Lua script call per 100 keys | yes, with `SCAN` |
+| `:memory_store` | yes | yes, one page |
+| `:file_store`, `:mem_cache_store` | yes | raises `NotImplementedError` |
+| `Redis::Distributed` | yes | raises `NotImplementedError` |
+
+On Redis the script rewrites the 8 bytes that hold the entry's expiry and never moves the value over the network. The store checks at build time that its coder lays entries out the way the script expects. A custom `coder:`, or a Rails version that changes the layout, falls back to reading and rewriting each entry. The script needs Lua scripting, which some managed Redis offerings turn off; `expire` then raises `Redis::CommandError`.
+
+On the other stores, and on that fallback, `expire` reads the entry and writes it back. A value another process writes between the two is replaced by the old one, already expired, which costs one extra recompute.
+
+### Expiring in the background
+
+`RailsFastCache::ExpireJob` walks one or more globs page by page with Active Job continuations, so a deploy that interrupts it resumes on the page it had not finished:
+
+```ruby
+RailsFastCache::ExpireJob.perform_later('views/products*', 'views/categories*', race_condition_ttl: 10)
+```
+
+It needs Rails 8.1 and reads `Rails.cache`. To run something after the walk, subclass it and add a step:
+
+```ruby
+class ExpireViewsJob < RailsFastCache::ExpireJob
+  def perform(*matchers, **options)
+    super
+    step :purge_cdn
+  end
+
+  private
+
+  def purge_cdn = Cdn.purge_all
+end
+```
+
+Override the private `cache_store` method to walk another store.
+
+## TTL jitter
+
+Keys written together with the same `expires_in` expire together and are recomputed together. `expires_in_jitter:` spreads them out:
+
+```ruby
+config.cache_store = RailsFastCache.store(:redis_cache_store, url: ENV['REDIS_URL'], expires_in_jitter: 0.05)
+```
+
+Each `write` draws its expiry within 5% either side of `expires_in`. A `write_multi` draws once for all its keys. An explicit `expires_at:` on `write` is kept as given. The default is 0, no jitter.
+
+With background writes the backend keeps every entry until the longest possible expiry, `expires_in * (1 + ratio)`, so that writes queued together can still be stored in one round trip. The entry itself expires at its draw, so a read after that is a miss, but the backend can hold it for up to `2 * ratio * expires_in` longer.
+
+## `fetch_multi` and `race_condition_ttl`
+
+Rails' `fetch_multi` ignores `race_condition_ttl`: every caller that finds an entry expired recomputes it. With a positive `race_condition_ttl`, this gem's `fetch_multi` reads all the keys in one call, then runs `fetch` for each one it missed, so other readers get the old value while it recomputes. On `:memory_store` and `:file_store` it skips the batched read and runs `fetch` for every key, since Rails' batched read on those stores deletes the expired entries `fetch` would serve.
+
+That costs one backend read per missed key, and instrumentation emits one `cache_read_multi` event plus one `fetch` group per miss. Without `race_condition_ttl`, or with `force: true`, `fetch_multi` is Rails' own.
+
+## Versioned fetch
+
+The near cache still copies a value on every read: a 1 MB value takes as long to read from it as from Redis on loopback. For large values that rarely change, like translations or configuration, `fetch_versioned` keeps one frozen copy per process:
+
+```ruby
+translations = Rails.cache.fetch_versioned('i18n/translations', revalidate_after: 5) { load_translations }
+Rails.cache.bump_version('i18n/translations')
+```
+
+- Between revalidations a call touches no backend and copies nothing.
+- Every `revalidate_after` seconds (default 5) it reads a small version key, and reads the value again only when the version changed.
+- The process keeps a deep-frozen copy: changing it raises `FrozenError`. The object the block returns stays as it was.
+- `bump_version` makes every process load a new value at its next revalidation.
+- The other options go to `fetch` for the value key. `namespace:` applies to the version key and the copy too, so pass the same one to `bump_version`.
+- With the near cache on, the version key is answered from memory too, so a bump can take `revalidate_after` plus the near cache `expires_in` to reach other processes.
+
 ## Benchmark
 
 `benchmarks/rails_fast_cache.rb` compares stock `RedisCacheStore` with this gem, alternating the sides for 7 runs. Medians in microseconds per call on Ruby 4.0 with YJIT and Rails 8.1, for a 20 KB HTML fragment. `benchmarks/delay_proxy.rb` adds the network round trip.
@@ -100,6 +193,8 @@ The other keys of `near_cache:` go to `ActiveSupport::Cache::MemoryStore`, so `s
 | write until stored, 0.8 ms round trip | 924 | 53.5 | 47.3 |
 
 The gain on writes is what the caller stops waiting for. A tight loop of writes fills the lanes, and each lane then stores what queued up in one round trip.
+
+`benchmarks/expire.rb` expires 1000 keys holding the same fragment on Redis on loopback, median of 7 runs: 6.2 ms with the in-place script, 93.6 ms reading and rewriting each entry (the fallback), and 1.2 ms for `delete_multi` of the same keys.
 
 ## Settings
 
