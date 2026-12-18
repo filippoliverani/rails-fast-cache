@@ -6,11 +6,10 @@ require 'active_support/core_ext'
 require_relative 'rails-fast-cache/async_writes'
 require_relative 'rails-fast-cache/brotli_compressor'
 require_relative 'rails-fast-cache/lanes'
+require_relative 'rails-fast-cache/near_cache'
 
 module RailsFastCache
-  # Returns the ActiveSupport cache store for these arguments, with MessagePack, Brotli and
-  # ordered async writes. Queued writes get up to RAILS_FAST_CACHE_EXIT_TIMEOUT seconds at exit.
-  def self.store(name, *parameters, **options)
+  def self.store(name, *parameters, near_cache: nil, **options)
     unless options.key?(:coder)
       options[:compressor] ||= BrotliCompressor unless name == :memory_store
       options[:serializer] ||= :message_pack
@@ -18,7 +17,8 @@ module RailsFastCache
 
     store = ActiveSupport::Cache.lookup_store(name, *parameters, **options)
     store.extend(AsyncWrites)
-    store.rails_fast_cache_lanes = Lanes.from_env
+    store.rails_fast_cache_lanes = Lanes.from_env(handler: store.method(:rails_fast_cache_land))
+    store.extend(NearCache).rails_fast_cache_near = NearCache::Memory.new(**near_cache) if near_cache
     at_exit { store.rails_fast_cache_flush_at_exit }
     store
   end

@@ -4,7 +4,6 @@ source 'https://rubygems.org'
 
 gemspec
 
-gem 'benchmark-ips', '>= 2.0'
 gem 'bundler-audit'
 gem 'rake'
 gem 'redis', '>= 5.0'

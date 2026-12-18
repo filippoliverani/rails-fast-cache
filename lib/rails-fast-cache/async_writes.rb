@@ -1,10 +1,9 @@
 # frozen_string_literal: true
 
 module RailsFastCache
-  # Extended onto an ActiveSupport cache store: writes serialize on the caller and land
-  # in the background, in call order per key; other mutations wait for the key first.
   module AsyncWrites
     LOCAL_CACHE = ActiveSupport::Cache::Strategy::LocalCache
+    Write = Data.define(:payload, :options)
 
     attr_accessor :rails_fast_cache_lanes
 
@@ -60,7 +59,6 @@ module RailsFastCache
     def flush(timeout = nil) = rails_fast_cache_lanes.flush(timeout)
     def shutdown = rails_fast_cache_lanes.shutdown
 
-    # Registered with at_exit by RailsFastCache.store.
     def rails_fast_cache_flush_at_exit
       timeout = rails_fast_cache_lanes.exit_timeout
       return if flush(timeout)
@@ -68,10 +66,25 @@ module RailsFastCache
       logger&.error("[rails-fast-cache] queued writes still pending after #{timeout}s at exit were dropped")
     end
 
+    def rails_fast_cache_land(writes)
+      writes.chunk_while { |(_, earlier), (_, later)| earlier.options == later.options }.each do |chunk|
+        rails_fast_cache_land_chunk(chunk, chunk.first.last.options)
+      rescue StandardError => e
+        logger&.error("[rails-fast-cache] async write failed: #{e.class}: #{e.message}")
+      end
+    end
+
     private
 
-    # MemoryStore answers respond_to?(:write_serialized_entry, true) only because LocalCache
-    # defines it and calls super, so look past LocalCache for a real implementation.
+    def rails_fast_cache_land_chunk(chunk, options)
+      if chunk.one?
+        key, write = chunk.first
+        write_serialized_entry(key, rails_fast_cache_compress(write.payload, options), **options)
+      else
+        write_multi_entries(chunk.to_h { |key, write| [key, deserialize_entry(write.payload, **options)] }, **options)
+      end
+    end
+
     def rails_fast_cache_async?
       return @rails_fast_cache_async if defined?(@rails_fast_cache_async)
 
@@ -91,17 +104,18 @@ module RailsFastCache
       hash
     end
 
-    # Serializes on the calling thread, so later changes to the value do not reach the cache.
     def rails_fast_cache_post(name, value, options)
       key = normalize_key(name, options)
       entry = ActiveSupport::Cache::Entry.new(value, **options, version: normalize_version(name, options))
-      payload = serialize_entry(entry, **options)
+      payload = serialize_entry(entry, **options, compress: false)
       local_cache&.write_entry(key, payload) if respond_to?(:local_cache, true)
-      rails_fast_cache_lanes.post(key) do
-        write_serialized_entry(key, payload, **options)
-      rescue StandardError => e
-        logger&.error("[rails-fast-cache] async write failed: #{e.class}: #{e.message}")
-      end
+      rails_fast_cache_lanes.post(key, Write.new(payload, options))
+    end
+
+    def rails_fast_cache_compress(payload, options)
+      return payload unless options[:compress] && payload.bytesize >= options[:compress_threshold]
+
+      serialize_entry(deserialize_entry(payload, **options), **options)
     end
   end
 end

@@ -1,25 +1,26 @@
 # frozen_string_literal: true
 
 module RailsFastCache
-  # Runs posted blocks in per-key call order on a fixed set of single-thread lanes.
   class Lanes
     Lane = Struct.new(:mutex, :changed, :jobs, :pending, :thread)
 
     attr_reader :exit_timeout
 
-    def self.from_env(env = ENV)
+    def self.from_env(env = ENV, handler:)
       new(
+        handler:,
         count: Integer(env.fetch('RAILS_FAST_CACHE_THREADS', 3)),
         max_queue: Integer(env.fetch('RAILS_FAST_CACHE_MAX_QUEUE', 100)),
         exit_timeout: Float(env.fetch('RAILS_FAST_CACHE_EXIT_TIMEOUT', 10))
       )
     end
 
-    def initialize(count:, max_queue:, exit_timeout: 10)
+    def initialize(count:, max_queue:, handler:, exit_timeout: 10)
       raise ArgumentError, "count and max_queue must be positive, got #{count} and #{max_queue}" unless
         count.positive? && max_queue.positive?
       raise ArgumentError, "exit_timeout must not be negative, got #{exit_timeout}" if exit_timeout.negative?
 
+      @handler = handler
       @count = count
       @max_queue = max_queue
       @exit_timeout = exit_timeout
@@ -28,16 +29,13 @@ module RailsFastCache
       reset
     end
 
-    # Queues the block behind every block posted earlier for the same key.
-    # After shutdown the block runs on the calling thread.
-    def post(key, &job)
+    def post(key, item)
       lane = lane_for(key)
-      queued = lane.mutex.synchronize { enqueue(lane, key, job) unless @closed }
-      yield unless queued
+      queued = lane.mutex.synchronize { enqueue(lane, key, item) unless @closed }
+      @handler.call([[key, item]]) unless queued
       nil
     end
 
-    # Returns once no block for the key is queued or running.
     def wait(key)
       lane = lane_for(key)
       lane.mutex.synchronize { lane.changed.wait(lane.mutex) while lane.pending.key?(key) }
@@ -46,7 +44,6 @@ module RailsFastCache
 
     def capacity = @count * @max_queue
 
-    # True when every lane went idle before the timeout.
     def flush(timeout = nil)
       deadline = timeout && (now + timeout)
       lanes.all? { |lane| drain(lane, deadline) }
@@ -68,29 +65,25 @@ module RailsFastCache
     def now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     def lane_for(key) = lanes[key.hash % @count]
 
-    # A forked child owns neither the parent's threads nor its queued jobs.
     def lanes
       @reset_mutex.synchronize { reset unless @pid == Process.pid } unless @pid == Process.pid
       @lanes
     end
 
-    # Assigns @pid last: a thread that sees the new pid skips the lock and must find the new lanes.
     def reset
       @lanes = Array.new(@count) { Lane.new(Mutex.new, ConditionVariable.new, [], Hash.new(0), nil) }
       @pid = Process.pid
     end
 
-    # Called with lane.mutex held; returns a truthy value.
-    def enqueue(lane, key, job)
+    def enqueue(lane, key, item)
       start(lane)
       lane.changed.wait(lane.mutex) while lane.jobs.size >= @max_queue
-      lane.jobs << [key, job]
+      lane.jobs << [key, item]
       lane.pending[key] += 1
       start(lane)
       lane.changed.broadcast
     end
 
-    # Called with lane.mutex held; the worker clears lane.thread under it before exiting.
     def start(lane) = lane.thread&.alive? || (lane.thread = Thread.new { work(lane) })
 
     def drain(lane, deadline)
@@ -106,31 +99,29 @@ module RailsFastCache
     end
 
     def work(lane)
-      while (key, job = next_job(lane)) && job
+      until (batch = next_batch(lane)).empty?
         begin
-          job.call
+          @handler.call(batch)
         rescue StandardError => e
-          # One failure must not stop the lane. AsyncWrites logs its own; this reports the rest,
-          # through $stderr rather than warn, which -W0 silences.
           $stderr.write("[rails-fast-cache] lane job failed: #{e.class}: #{e.message}\n")
         ensure
-          finish(lane, key)
+          finish(lane, batch)
         end
       end
     end
 
-    def next_job(lane)
+    def next_batch(lane)
       lane.mutex.synchronize do
         lane.changed.wait(lane.mutex) while lane.jobs.empty? && !@closed
         lane.thread = nil if lane.jobs.empty?
-        lane.jobs.first
+        lane.jobs.dup
       end
     end
 
-    def finish(lane, key)
+    def finish(lane, batch)
       lane.mutex.synchronize do
-        lane.jobs.shift
-        lane.pending.delete(key) if (lane.pending[key] -= 1).zero?
+        lane.jobs.shift(batch.size)
+        batch.map(&:first).each { |key| lane.pending.delete(key) if (lane.pending[key] -= 1).zero? }
         lane.changed.broadcast
       end
     end

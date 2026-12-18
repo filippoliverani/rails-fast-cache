@@ -141,7 +141,6 @@ describe RailsFastCache, '.store' do
   end
 
   describe 'lane settings' do
-    # The after hook shuts store down; build it before ENV is stubbed.
     before { store.flush }
 
     it 'are read when the store is built' do
@@ -154,9 +153,10 @@ describe RailsFastCache, '.store' do
   describe 'at exit' do
     let(:store) { described_class.store(:file_store, 'tmp/cache/at_exit') }
 
+    let(:slow_lanes) { 'store.rails_fast_cache_lanes = RailsFastCache::Lanes.from_env(handler: ->(_) { sleep 5 }); ' }
+
     before { store.clear }
 
-    # Runs the script in a child Ruby that has built a file store as `store` and exits without flushing.
     def run_child(script, env = {})
       setup = "require 'rails-fast-cache'; ActiveSupport::Cache::Store.logger = Logger.new($stdout); " \
               "store = RailsFastCache.store(:file_store, 'tmp/cache/at_exit'); "
@@ -170,7 +170,7 @@ describe RailsFastCache, '.store' do
     end
 
     it 'logs writes still pending after RAILS_FAST_CACHE_EXIT_TIMEOUT' do
-      output = run_child("store.rails_fast_cache_lanes.post('k') { sleep 5 }", 'RAILS_FAST_CACHE_EXIT_TIMEOUT' => '0.2')
+      output = run_child("#{slow_lanes}store.write('k', 1)", 'RAILS_FAST_CACHE_EXIT_TIMEOUT' => '0.2')
 
       expect(output).to include('dropped')
     end

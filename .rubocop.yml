@@ -7,7 +7,6 @@ plugins:
 AllCops:
   NewCops: enable
 
-# The gem is named with dashes, so its entry file and directories are too.
 Naming/FileName:
   Exclude:
     - lib/rails-fast-cache.rb
@@ -16,26 +15,22 @@ RSpec/SpecFilePathFormat:
   CustomTransform:
     RailsFastCache: rails-fast-cache
 
-# AsyncWrites#write and #write_multi keep the ActiveSupport::Cache::Store names.
 Naming/PredicateMethod:
   AllowedMethods:
     - write
     - write_multi
 
-# Written for Hash#fetch: on a cache store the second argument is the options hash.
 Style/RedundantFetchBlock:
   Enabled: false
 
 Style/Documentation:
   Enabled: false
 
-# Lanes keeps every state its lane mutexes guard in one class.
 Metrics/ClassLength:
   Max: 110
 
-# Lanes owns the gem's background threads; nothing else in lib may start one.
-# The specs start threads to drive Lanes from more than one caller.
 ThreadSafety/NewThread:
   Exclude:
     - lib/rails-fast-cache/lanes.rb
+    - benchmarks/delay_proxy.rb
     - spec/**/*

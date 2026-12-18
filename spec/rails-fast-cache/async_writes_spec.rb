@@ -12,12 +12,28 @@ describe RailsFastCache::AsyncWrites do
 
   def build_redis_store = build_store(:redis_cache_store, namespace: 'async_writes')
 
-  # Queues a slow write, then a second operation on the same key, and reads after flush.
   def after_queued_write(key = 'k')
     store.write(key, big)
     yield key
     store.flush
     store.read(key)
+  end
+
+  def hold_lane(store, gate, taken)
+    land = lambda do |writes|
+      taken << writes.size
+      gate.pop
+      store.rails_fast_cache_land(writes)
+    end
+    store.rails_fast_cache_lanes = RailsFastCache::Lanes.new(count: 1, max_queue: 10, handler: land)
+  end
+
+  def batched(store, gate = Queue.new, taken = Queue.new)
+    hold_lane(store, gate, taken)
+    store.write('held', 0) && taken.pop
+    yield
+    gate.close
+    store.flush
   end
 
   context 'with an empty cache' do
@@ -75,6 +91,79 @@ describe RailsFastCache::AsyncWrites do
       end
     end
 
+    describe '#write with a compressor' do
+      let(:store) { build_store(:file_store, 'tmp/cache/async_writes', namespace: 'async_writes', compressor:) }
+      let(:compressor) do
+        Class.new do
+          attr_reader :deflate_threads, :inflations
+
+          def initialize
+            @deflate_threads = []
+            @inflations = 0
+          end
+
+          def deflate(string)
+            deflate_threads << Thread.current
+            Zlib.deflate(string)
+          end
+
+          def inflate(string)
+            @inflations += 1
+            Zlib.inflate(string)
+          end
+        end.new
+      end
+
+      it 'compresses off the calling thread' do
+        store.write('k', big)
+        store.flush
+
+        expect(compressor.deflate_threads.map { |thread| thread == Thread.current }).to eq([false])
+      end
+
+      it 'stores compressed payloads for values written while the lane is busy' do
+        batched(store) { store.write('a', big) && store.write('b', big) }
+
+        expect([store.read('a'), store.read('b'), compressor.inflations]).to eq([big, big, 2])
+      end
+
+      it 'stores a compressed payload' do
+        store.write('k', big)
+        store.flush
+
+        expect([store.read('k'), compressor.inflations]).to eq([big, 1])
+      end
+    end
+
+    describe '#write of several values while the lane is busy' do
+      let(:store) { build_redis_store }
+
+      it 'stores every value' do
+        batched(store) { store.write_multi('a' => 1, 'b' => 2, 'c' => big) }
+
+        expect(store.read_multi('a', 'b', 'c')).to eq('a' => 1, 'b' => 2, 'c' => big)
+      end
+
+      it 'keeps the last of three writes to one key' do
+        batched(store) { %w[v1 v2 v3].each { |value| store.write('k', value) } }
+
+        expect(store.read('k')).to eq('v3')
+      end
+
+      it 'keeps the last write to a key across different options' do
+        batched(store) { [60, nil, 60, nil].each_with_index { |ttl, index| store.write('k', index, expires_in: ttl) } }
+
+        expect(store.read('k')).to eq(3)
+      end
+
+      it 'keeps expires_in per write' do
+        batched(store) { { 'a' => 0.2, 'b' => 0.2, 'c' => 60 }.each { |k, ttl| store.write(k, 1, expires_in: ttl) } }
+        sleep 0.4
+
+        expect(store.read_multi('a', 'b', 'c')).to eq('c' => 1)
+      end
+    end
+
     describe '#write with unless_exist' do
       before { store.write('k', 1) }
 
@@ -107,7 +196,10 @@ describe RailsFastCache::AsyncWrites do
     end
 
     describe '#write_multi with more keys than the lanes hold' do
-      before { store.rails_fast_cache_lanes = RailsFastCache::Lanes.new(count: 1, max_queue: 2) }
+      before do
+        land = store.method(:rails_fast_cache_land)
+        store.rails_fast_cache_lanes = RailsFastCache::Lanes.new(count: 1, max_queue: 2, handler: land)
+      end
 
       it 'writes every value before returning' do
         store.write_multi('a' => 1, 'b' => 2, 'c' => 3)
@@ -238,6 +330,12 @@ describe RailsFastCache::AsyncWrites do
 
     it 'does not raise' do
       expect(store.write('k', 'v')).to be(true)
+    end
+
+    it 'is logged once per backend call for values written while the lane was busy' do
+      batched(store) { store.write('a', 1) && store.write('b', 2) }
+
+      expect(log.string.scan('async write failed').size).to eq(2)
     end
 
     it 'is logged through a logger assigned after the store was built' do
