@@ -18,11 +18,11 @@ module RailsFastCache
       @idle.set
     end
 
-    def post(&block)
+    def post
       @inflight.increment
       @idle.reset
       @executor.post do
-        block.call
+        yield
       ensure
         @idle.set if @inflight.decrement.zero?
       end

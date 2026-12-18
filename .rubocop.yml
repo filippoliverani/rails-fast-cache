@@ -1,0 +1,30 @@
+plugins:
+  - rubocop-performance
+  - rubocop-rake
+  - rubocop-rspec
+  - rubocop-thread_safety
+
+AllCops:
+  NewCops: enable
+
+# The gem is named with dashes, so its entry file and directories are too.
+Naming/FileName:
+  Exclude:
+    - lib/rails-fast-cache.rb
+
+RSpec/SpecFilePathFormat:
+  CustomTransform:
+    RailsFastCache: rails-fast-cache
+
+# AsyncWrites#write and #write_multi keep the ActiveSupport::Cache::Store names.
+Naming/PredicateMethod:
+  AllowedMethods:
+    - write
+    - write_multi
+
+# Written for Hash#fetch: on a cache store the second argument is the options hash.
+Style/RedundantFetchBlock:
+  Enabled: false
+
+Style/Documentation:
+  Enabled: false

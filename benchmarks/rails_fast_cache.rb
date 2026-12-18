@@ -6,8 +6,8 @@ require_relative '../lib/rails-fast-cache'
 
 CACHE_PREFIX_DEFAULT = 'rfc_bench_default'
 CACHE_PREFIX_FAST = 'rfc_bench_fast'
-CACHE_KEYS_DEFAULT = 100.times.map { |i| "#{CACHE_PREFIX_DEFAULT}_#{i}" }
-CACHE_KEYS_FAST = 100.times.map { |i| "#{CACHE_PREFIX_FAST}_#{i}" }
+CACHE_KEYS_DEFAULT = Array.new(100) { |i| "#{CACHE_PREFIX_DEFAULT}_#{i}" }
+CACHE_KEYS_FAST = Array.new(100) { |i| "#{CACHE_PREFIX_FAST}_#{i}" }
 
 ActiveSupport::Cache.format_version = 7.1
 
