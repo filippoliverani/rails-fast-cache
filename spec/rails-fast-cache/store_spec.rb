@@ -53,6 +53,14 @@ describe RailsFastCache, '.store' do
     end
   end
 
+  describe 'the gem options' do
+    let(:store) { described_class.store(:memory_store, near_cache: { expires_in: 1 }, expires_in_jitter: 0.1) }
+
+    it 'do not reach the underlying cache store' do
+      expect(store.options.keys & RailsFastCache::OPTIONS.keys).to eq([])
+    end
+  end
+
   describe '#silence?' do
     it 'is true while the underlying cache store is muted' do
       expect(store.mute { store.silence? }).to be true

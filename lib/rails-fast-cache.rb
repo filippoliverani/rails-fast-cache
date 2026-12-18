@@ -5,6 +5,8 @@ require 'active_support/core_ext'
 
 require_relative 'rails-fast-cache/async_writes'
 require_relative 'rails-fast-cache/brotli_compressor'
+require_relative 'rails-fast-cache/circuit_breaker'
+require_relative 'rails-fast-cache/coalesce'
 require_relative 'rails-fast-cache/expire'
 require_relative 'rails-fast-cache/expire/memory'
 require_relative 'rails-fast-cache/expire/redis'
@@ -17,13 +19,15 @@ require_relative 'rails-fast-cache/versioned'
 module RailsFastCache
   autoload :ExpireJob, 'rails-fast-cache/expire_job'
 
-  def self.store(name, *parameters, near_cache: nil, expires_in_jitter: 0, **options)
+  OPTIONS = { near_cache: nil, expires_in_jitter: 0, coalesce: true, circuit_breaker: nil }.freeze
+
+  def self.store(name, *parameters, **options)
+    own = OPTIONS.merge(options.extract!(*OPTIONS.keys))
     store = ActiveSupport::Cache.lookup_store(name, *parameters, **store_options(name, options))
     extend_expire(store, name)
-    extend_async_writes(store, expires_in_jitter)
-    store.extend(FetchMulti)
-    store.extend(Versioned)
-    store.extend(NearCache).rails_fast_cache_near = NearCache::Memory.new(**near_cache) if near_cache
+    extend_circuit_breaker(store, own[:circuit_breaker]) if own[:circuit_breaker]
+    extend_async_writes(store, own[:expires_in_jitter])
+    extend_reads(store, own)
     at_exit { store.rails_fast_cache_flush_at_exit }
     store
   end
@@ -42,10 +46,25 @@ module RailsFastCache
     store.extend(Expire::Memory) if name == :memory_store
   end
 
+  def self.extend_circuit_breaker(store, options)
+    unless CircuitBreaker::Redis.supports?(store)
+      raise ArgumentError, 'circuit_breaker needs a single-node :redis_cache_store'
+    end
+
+    store.extend(CircuitBreaker::Redis).rails_fast_cache_breaker = CircuitBreaker.new(**options)
+  end
+
   def self.extend_async_writes(store, expires_in_jitter)
     store.extend(AsyncWrites)
     store.rails_fast_cache_lanes = Lanes.from_env(handler: store.method(:rails_fast_cache_land))
     store.rails_fast_cache_jitter = Jitter.new(expires_in_jitter)
   end
-  private_class_method :store_options, :extend_expire, :extend_async_writes
+
+  def self.extend_reads(store, own)
+    store.extend(Coalesce).rails_fast_cache_flights = Coalesce::Flights.new if own[:coalesce]
+    store.extend(FetchMulti)
+    store.extend(Versioned)
+    store.extend(NearCache).rails_fast_cache_near = NearCache::Memory.new(**own[:near_cache]) if own[:near_cache]
+  end
+  private_class_method :store_options, :extend_expire, :extend_circuit_breaker, :extend_async_writes, :extend_reads
 end

@@ -34,4 +34,5 @@ ThreadSafety/NewThread:
   Exclude:
     - lib/rails-fast-cache/lanes.rb
     - benchmarks/delay_proxy.rb
+    - benchmarks/resilience.rb
     - spec/**/*

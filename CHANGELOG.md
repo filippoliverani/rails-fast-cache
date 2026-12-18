@@ -13,8 +13,15 @@ All notable changes to this project are documented in this file. The format foll
 - `expires_in_jitter:` on `RailsFastCache.store` spreads the expiry of each write within a ratio of `expires_in`, so keys written together are not recomputed together. An explicit `expires_at:` is never jittered.
 - `fetch_multi` honors `race_condition_ttl`: other readers get the old value while it recomputes expired entries.
 - `fetch_versioned` and `bump_version` keep one frozen copy per process of a large value that rarely changes, and reload it only when its version changes.
+- `circuit_breaker: { error_threshold:, error_timeout: }` on a single-node `:redis_cache_store` stops calling Redis after `error_threshold` failures in a row. Every `error_timeout` seconds it lets one operation through to check whether Redis is back.
 
-## 3.0.0
+### Changed
+
+- `fetch` and `fetch_multi` coalesce misses by default. When threads of one process miss the same key at the same time, the first one runs the block and the others wait for its value. Pass `coalesce: false` to `RailsFastCache.store` to turn it off.
+- The waiting threads get a copy of the value made through the store's coder, the value a cache hit would return.
+- A coalesced `fetch_multi` writes each miss with its own `write`. Instrumentation emits `cache_read_multi` without `super_operation: :fetch_multi`, then one `cache_write` per miss instead of one `cache_write_multi`.
+
+## [3.0.0] - 2026-12-18
 
 ### Added
 
@@ -54,7 +61,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [2.0.1] - 2026-07-01
 
-No code changes from 2.0.0.
+No code changes from 2.0.0. Tagged but never published to RubyGems.
 
 ## [2.0.0] - 2026-07-01
 
@@ -90,7 +97,8 @@ No code changes from 2.0.0.
 - Brotli is the default compressor instead of Zlib.
 - MessagePack is the default serializer instead of Marshal.
 
-[Unreleased]: https://github.com/filippoliverani/rails-fast-cache/compare/v2.0.2...HEAD
+[Unreleased]: https://github.com/filippoliverani/rails-fast-cache/compare/v3.0.0...HEAD
+[3.0.0]: https://github.com/filippoliverani/rails-fast-cache/compare/v2.0.2...v3.0.0
 [2.0.2]: https://github.com/filippoliverani/rails-fast-cache/compare/v2.0.1...v2.0.2
 [2.0.1]: https://github.com/filippoliverani/rails-fast-cache/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/filippoliverani/rails-fast-cache/compare/v1.1.0...v2.0.0

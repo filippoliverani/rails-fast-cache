@@ -69,6 +69,8 @@ Writes that queue up while a lane is busy go to the backend together once the la
 
 A failed background write goes to the cache logger and does not raise.
 
+A delete skipped while the [circuit breaker](#circuit-breaker) is open leaves the entry in Redis, and readers get it again once Redis is back, as they do after a delete that times out.
+
 ## Near cache
 
 Without it, a read costs one round trip to the backend whatever the serializer and compressor, so reads are as fast as stock Rails. The near cache keeps values in the process's memory and answers from there:
@@ -159,7 +161,7 @@ With background writes the backend keeps every entry until the longest possible 
 
 Rails' `fetch_multi` ignores `race_condition_ttl`: every caller that finds an entry expired recomputes it. With a positive `race_condition_ttl`, this gem's `fetch_multi` reads all the keys in one call, then runs `fetch` for each one it missed, so other readers get the old value while it recomputes. On `:memory_store` and `:file_store` it skips the batched read and runs `fetch` for every key, since Rails' batched read on those stores deletes the expired entries `fetch` would serve.
 
-That costs one backend read per missed key, and instrumentation emits one `cache_read_multi` event plus one `fetch` group per miss. Without `race_condition_ttl`, or with `force: true`, `fetch_multi` is Rails' own.
+That costs one backend read per missed key, and instrumentation emits one `cache_read_multi` event plus one `fetch` group per miss. Without `race_condition_ttl`, `fetch_multi` reads the keys in one call and [coalesces](#coalesced-misses) each miss. With `force: true`, or with `coalesce: false`, it is Rails' own.
 
 ## Versioned fetch
 
@@ -176,6 +178,42 @@ Rails.cache.bump_version('i18n/translations')
 - `bump_version` makes every process load a new value at its next revalidation.
 - The other options go to `fetch` for the value key. `namespace:` applies to the version key and the copy too, so pass the same one to `bump_version`.
 - With the near cache on, the version key is answered from memory too, so a bump can take `revalidate_after` plus the near cache `expires_in` to reach other processes.
+
+## Coalesced misses
+
+When threads of one process miss the same key at the same time, only the first one runs the block. The others wait and return its value, and the key is written once. This holds for `fetch` and `fetch_multi`, and it is on by default. To turn it off:
+
+```ruby
+config.cache_store = RailsFastCache.store(:redis_cache_store, url: ENV['REDIS_URL'], coalesce: false)
+```
+
+- It works per process. Two processes that miss the same key each run the block.
+- The waiting threads get a copy made through the store's coder, the value a cache hit would return. The thread that ran the block gets the block's own object, as it does without the gem.
+- When the block raises, every waiting thread raises the same error. When the thread running it ends another way (killed, or by `Rack::Timeout`), one of the waiting threads runs the block again.
+- `force: true` is never coalesced, and a `fetch` with another `version:` runs its own block.
+- After `delete`, `delete_multi`, `expire`, `expire_multi` or `expire_matched`, the next `fetch` of the key runs its block even while an older one is still running. `write`, `clear` and `delete_matched` don't have that effect.
+- `skip_nil: true` keeps a nil result out of the cache.
+- A thread that misses the key after the block finished, but before its value can be read, runs the block again. With background writes that window lasts as long as the lane takes to store the value.
+- A block with side effects runs once per group of waiting threads, not once per thread.
+- Two blocks on two threads that each fetch the other's key wait for each other forever. On one thread, the same pair already recurses without end.
+
+A coalesced `fetch_multi` reads the keys in one call, then writes each miss with its own `write`. Instrumentation emits `cache_read_multi` without `super_operation: :fetch_multi`, then one `cache_write` per miss instead of one `cache_write_multi`.
+
+## Circuit breaker
+
+When Redis accepts connections and stops answering, every read waits out the timeouts: about 2 seconds with Rails' defaults. The circuit breaker stops calling Redis after a run of failures:
+
+```ruby
+config.cache_store = RailsFastCache.store(:redis_cache_store, url: ENV['REDIS_URL'], circuit_breaker: { error_threshold: 5, error_timeout: 5 })
+```
+
+- After `error_threshold` operations in a row fail to reach Redis (a timeout, a refused or lost connection), the circuit opens. A success sets the count back to zero. Other errors don't count either way.
+- While it is open, operations skip Redis and the `error_handler` and return what Rails returns on an error: `nil` for a read, `{}` for `read_multi`, `false` for a delete. `fetch` runs its block.
+- `error_timeout` seconds after the last failure, one operation goes to Redis and the others stay skipped. If it succeeds, the circuit closes. If it fails, the circuit stays open for another `error_timeout`.
+- Queued writes count too. While the circuit is open they are dropped without a log line.
+- `expire`, `expire_multi`, `expire_matched` and `delete_matched` try Redis on an open circuit too, and raise when it doesn't answer.
+- Both keys default to 5, so `circuit_breaker: {}` is enough. Without the option there is no breaker.
+- It works with a single-node `:redis_cache_store` only. On another store, or on `Redis::Distributed`, the option raises `ArgumentError`. The gem consumes the option, so redis-client's own `circuit_breaker` never sees it.
 
 ## Benchmark
 
@@ -195,6 +233,10 @@ Rails.cache.bump_version('i18n/translations')
 The gain on writes is what the caller stops waiting for. A tight loop of writes fills the lanes, and each lane then stores what queued up in one round trip.
 
 `benchmarks/expire.rb` expires 1000 keys holding the same fragment on Redis on loopback, median of 7 runs: 6.2 ms with the in-place script, 93.6 ms reading and rewriting each entry (the fallback), and 1.2 ms for `delete_multi` of the same keys.
+
+`benchmarks/resilience.rb` runs against Redis on loopback, with a 50 ms block. 20 threads that `fetch` one cold key ran the block 20 times in 64 ms without coalescing, and once in 71 ms with it. 20 threads running `fetch_multi` on three cold keys ran it 60 times without coalescing and 3 times with it, both in 168 ms. Coalescing saves the work the block does, not the caller's wait: every thread still waits for one run of the block.
+
+Against a server that accepts connections and never answers, every read took 2008 to 2024 ms without a breaker. With `circuit_breaker: { error_threshold: 3 }`, the first three reads took 2006 to 2011 ms, the next five took under 1 ms, and a read on the open circuit took a median of 4 us over 2000 reads.
 
 ## Settings
 
