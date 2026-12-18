@@ -3,56 +3,248 @@
 require 'spec_helper'
 
 describe RailsFastCache::AsyncWrites do
-  let(:logger) { instance_double(Logger, error: nil) }
-  let(:store) { build_store }
-  let(:inner) { store.instance_variable_get(:@cache_store) }
+  let(:store) { build_store(:file_store, 'tmp/cache/async_writes', namespace: 'async_writes') }
+  let(:big) { 'x' * 200_000 }
 
   after { store.shutdown }
 
-  def build_store(cache_store_sym = :memory_store)
-    RailsFastCache::Store.new(cache_store_sym)
+  def build_store(*args, **options) = RailsFastCache.store(*args, **options)
+
+  def build_redis_store = build_store(:redis_cache_store, namespace: 'async_writes')
+
+  # Queues a slow write, then a second operation on the same key, and reads after flush.
+  def after_queued_write(key = 'k')
+    store.write(key, big)
+    yield key
+    store.flush
+    store.read(key)
   end
 
-  describe '#write' do
-    it 'returns true immediately without waiting for the write to complete' do
-      expect(store.write('key', 'value')).to be(true)
+  context 'with an empty cache' do
+    before { store.clear }
+
+    describe '#write' do
+      it 'returns true' do
+        expect(store.write('k', 'v')).to be(true)
+      end
+
+      it 'makes the value readable after flush' do
+        store.write('k', 'v')
+        store.flush
+
+        expect(store.read('k')).to eq('v')
+      end
+
+      it 'keeps the last of two writes to one key' do
+        reads = Array.new(20) { |index| after_queued_write { |key| store.write(key, "v#{index}") } }
+
+        expect(reads).to eq(Array.new(20) { |index| "v#{index}" })
+      end
+
+      it 'caches the value as it was when write was called' do
+        array = [1]
+        store.write('k', array)
+        array << 2
+        store.flush
+
+        expect(store.read('k')).to eq([1])
+      end
+
+      it 'keeps expires_in and version' do
+        store.write('k', 1, expires_in: 60, version: 2)
+        store.flush
+
+        expect([store.read('k', version: 2), store.read('k', version: 3)]).to eq([1, nil])
+      end
+
+      it 'expires the value after expires_in' do
+        store.write('k', 1, expires_in: 0.2)
+        store.flush
+        sleep 0.4
+
+        expect(store.read('k')).to be_nil
+      end
+
+      it 'fires cache_write.active_support on the calling thread' do
+        threads = []
+        ActiveSupport::Notifications.subscribed(->(*) { threads << Thread.current }, 'cache_write.active_support') do
+          store.write('k', 'v')
+        end
+
+        expect(threads).to eq([Thread.current])
+      end
     end
 
-    it 'makes the value available after flush' do
-      store.write('async_key', 'async_value')
-      store.flush
+    describe '#write with unless_exist' do
+      before { store.write('k', 1) }
 
-      expect(store.read('async_key')).to eq('async_value')
+      it 'returns false for a key with a queued write' do
+        expect(store.write('k', 2, unless_exist: true)).to be(false)
+      end
+
+      it 'keeps the queued value' do
+        store.write('k', 2, unless_exist: true)
+
+        expect(store.read('k')).to eq(1)
+      end
+
+      it 'returns true for a missing key' do
+        expect(store.write('missing', 2, unless_exist: true)).to be(true)
+      end
     end
 
-    it 'does not recurse into the async wrapper (inner write called exactly once)' do
-      allow(inner).to receive(:write_entry).and_call_original
-      store.write('recurse_key', 'value')
-      store.flush
+    describe '#write_multi' do
+      it 'returns the hash it was given' do
+        expect(store.write_multi('a' => 1, 'b' => 2)).to eq('a' => 1, 'b' => 2)
+      end
 
-      expect(inner).to have_received(:write_entry).once
+      it 'makes all values readable after flush' do
+        store.write_multi('a' => 1, 'b' => 2)
+        store.flush
+
+        expect(store.read_multi('a', 'b')).to eq('a' => 1, 'b' => 2)
+      end
     end
 
-    it 'logs an error on failure but does not raise' do
-      inner.rails_fast_cache_logger = logger
-      allow(inner).to receive(:write_entry).and_raise('boom')
-      store.write('fail_key', 'value')
-      store.flush
+    describe '#write_multi with more keys than the lanes hold' do
+      before { store.rails_fast_cache_lanes = RailsFastCache::Lanes.new(count: 1, max_queue: 2) }
 
-      expect(logger).to have_received(:error).with(a_string_including('boom'))
+      it 'writes every value before returning' do
+        store.write_multi('a' => 1, 'b' => 2, 'c' => 3)
+
+        expect(store.read_multi('a', 'b', 'c')).to eq('a' => 1, 'b' => 2, 'c' => 3)
+      end
+
+      it 'keeps its value over a write queued before it' do
+        reads = Array.new(20) { after_queued_write { |key| store.write_multi(key => 'batch', 'b' => 2, 'c' => 3) } }
+
+        expect(reads).to all(eq('batch'))
+      end
+    end
+
+    describe '#delete' do
+      it 'removes a value whose write was still queued' do
+        reads = Array.new(20) { after_queued_write { |key| store.delete(key) } }
+
+        expect(reads).to all(be_nil)
+      end
+
+      it 'returns true for a key written just before' do
+        store.write('k', 'v')
+
+        expect(store.delete('k')).to be(true)
+      end
+
+      it 'returns false for a missing key' do
+        expect(store.delete('missing')).to be(false)
+      end
+    end
+
+    describe '#delete_multi' do
+      it 'counts the keys whose writes were still queued' do
+        store.write_multi('a' => 1, 'b' => 2)
+
+        expect(store.delete_multi(%w[a b])).to eq(2)
+      end
+    end
+
+    describe '#clear' do
+      it 'removes a value whose write was still queued' do
+        store.write('k', 1)
+        store.clear
+        store.flush
+
+        expect(store.read('k')).to be_nil
+      end
+    end
+
+    describe 'counters' do
+      let(:store) { build_redis_store }
+
+      it 'increments a counter written just before' do
+        store.write_counter('counter', 5)
+
+        expect(store.increment('counter')).to eq(6)
+      end
+
+      it 'decrements with options on a Redis store' do
+        store.write_counter('counter', 5)
+
+        expect(store.decrement('counter', 2, expires_in: 60)).to eq(3)
+      end
+
+      it 'decrements with options on a memory store' do
+        store = build_store(:memory_store)
+        store.write_counter('counter', 5)
+
+        expect(store.decrement('counter', 2, expires_in: 60)).to eq(3)
+      end
+    end
+
+    describe 'inside a request-local cache' do
+      let(:store) { build_redis_store }
+
+      it 'runs a fetch block once for three fetches of a missing key' do
+        calls = 0
+        store.with_local_cache { 3.times { store.fetch('k') { calls += 1 } } }
+
+        expect(calls).to eq(1)
+      end
+
+      it 'reads its own write' do
+        store.write('k', 'old')
+        store.flush
+        read = store.with_local_cache { store.read('k') && store.write('k', 'new') && store.read('k') }
+
+        expect(read).to eq('new')
+      end
+
+      it 'reads nil after a delete' do
+        read = store.with_local_cache { store.write('k', 'v') && store.delete('k') && store.read('k') }
+
+        expect(read).to be_nil
+      end
+    end
+
+    describe 'on a store without write_serialized_entry' do
+      let(:store) { build_store(:memory_store) }
+
+      it 'writes synchronously' do
+        store.write('k', 1)
+
+        expect(store.read('k')).to eq(1)
+      end
+
+      it 'returns false for unless_exist on an existing key' do
+        store.write('k', 1)
+
+        expect(store.write('k', 2, unless_exist: true)).to be(false)
+      end
     end
   end
 
-  describe '#write_multi' do
-    it 'returns the hash immediately without waiting for the write to complete' do
-      expect(store.write_multi('k1' => 'v1', 'k2' => 'v2')).to be_truthy
+  describe 'a failed write' do
+    let!(:store) { build_store(:file_store, '/dev/null/cache') }
+    let(:log) { StringIO.new }
+
+    around do |example|
+      original = ActiveSupport::Cache::Store.logger
+      example.run
+    ensure
+      ActiveSupport::Cache::Store.logger = original
     end
 
-    it 'makes all values available after flush' do
-      store.write_multi('mk1' => 'mv1', 'mk2' => 'mv2')
+    before { ActiveSupport::Cache::Store.logger = Logger.new(log) }
+
+    it 'does not raise' do
+      expect(store.write('k', 'v')).to be(true)
+    end
+
+    it 'is logged through a logger assigned after the store was built' do
+      store.write('k', 'v')
       store.flush
 
-      expect(store.read_multi('mk1', 'mk2')).to eq('mk1' => 'mv1', 'mk2' => 'mv2')
+      expect(log.string).to include('Errno::')
     end
   end
 end

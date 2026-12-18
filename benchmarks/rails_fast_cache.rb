@@ -21,7 +21,7 @@ puts 'Seeding read benchmark data...'
 default_read_store = ActiveSupport::Cache::RedisCacheStore.new
 CACHE_KEYS_DEFAULT.each { |k| default_read_store.write(k, data) }
 
-fast_read_store = RailsFastCache::Store.new(:redis_cache_store)
+fast_read_store = RailsFastCache.store(:redis_cache_store)
 CACHE_KEYS_FAST.each { |k| fast_read_store.write(k, data) }
 fast_read_store.flush
 
@@ -40,7 +40,7 @@ Benchmark.ips do |x|
 end
 
 default_write_store = ActiveSupport::Cache::RedisCacheStore.new
-fast_write_store = RailsFastCache::Store.new(:redis_cache_store)
+fast_write_store = RailsFastCache.store(:redis_cache_store)
 
 Benchmark.ips do |x|
   x.report('default_cache_write') do

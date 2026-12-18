@@ -1,9 +1,10 @@
 # frozen_string_literal: true
 
+require 'open3'
 require 'spec_helper'
 
-describe RailsFastCache::Store do
-  let(:store) { described_class.new(:memory_store) }
+describe RailsFastCache, '.store' do
+  let(:store) { described_class.store(:memory_store) }
   let(:value) do
     {
       time: Time.now,
@@ -19,7 +20,7 @@ describe RailsFastCache::Store do
     :redis_cache_store
   ].each do |cache_store|
     context "with #{cache_store}" do
-      let(:store) { described_class.new(*cache_store) }
+      let(:store) { described_class.store(*cache_store) }
       let(:values) { { 'store_spec_key_1' => value, 'store_spec_key_2' => value } }
 
       before { store.delete_matched('store_spec_*') }
@@ -45,7 +46,7 @@ describe RailsFastCache::Store do
   end
 
   describe '#options' do
-    let(:store) { described_class.new(:memory_store, expires_in: 42) }
+    let(:store) { described_class.store(:memory_store, expires_in: 42) }
 
     it 'reflects options passed to the underlying cache store' do
       expect(store.options[:expires_in]).to eq(42)
@@ -65,7 +66,7 @@ describe RailsFastCache::Store do
   end
 
   describe '#namespace' do
-    let(:store) { described_class.new(:memory_store, namespace: 'test_ns') }
+    let(:store) { described_class.store(:memory_store, namespace: 'test_ns') }
 
     it 'reflects the namespace passed to the underlying cache store' do
       expect(store.namespace).to eq('test_ns')
@@ -82,6 +83,8 @@ describe RailsFastCache::Store do
   end
 
   describe '#flush' do
+    let(:store) { described_class.store(:file_store, 'tmp/cache/') }
+
     it 'drains pending async writes' do
       store.write('flush_key', 'flush_value')
       store.flush
@@ -100,6 +103,10 @@ describe RailsFastCache::Store do
   end
 
   describe '#fetch' do
+    let(:store) { described_class.store(:file_store, 'tmp/cache/') }
+
+    before { store.delete_matched(/fetch_key/) }
+
     it 'returns the block value synchronously even though the cache write is deferred' do
       expect(store.fetch('fetch_key') { 'computed' }).to eq('computed')
     end
@@ -125,16 +132,55 @@ describe RailsFastCache::Store do
     end
   end
 
-  describe '.supports_cache_versioning?' do
-    it 'returns true' do
-      expect(described_class.supports_cache_versioning?).to be(true)
+  it 'returns the underlying memory store' do
+    expect(store).to be_an_instance_of(ActiveSupport::Cache::MemoryStore)
+  end
+
+  it 'returns the underlying file store' do
+    expect(described_class.store(:file_store, 'tmp/cache/')).to be_an_instance_of(ActiveSupport::Cache::FileStore)
+  end
+
+  describe 'lane settings' do
+    # The after hook shuts store down; build it before ENV is stubbed.
+    before { store.flush }
+
+    it 'are read when the store is built' do
+      stub_const('ENV', ENV.to_h.merge('RAILS_FAST_CACHE_THREADS' => '0'))
+
+      expect { described_class.store(:memory_store) }.to raise_error(ArgumentError)
+    end
+  end
+
+  describe 'at exit' do
+    let(:store) { described_class.store(:file_store, 'tmp/cache/at_exit') }
+
+    before { store.clear }
+
+    # Runs the script in a child Ruby that has built a file store as `store` and exits without flushing.
+    def run_child(script, env = {})
+      setup = "require 'rails-fast-cache'; ActiveSupport::Cache::Store.logger = Logger.new($stdout); " \
+              "store = RailsFastCache.store(:file_store, 'tmp/cache/at_exit'); "
+      Open3.capture2e(env, RbConfig.ruby, '-Ilib', '-e', setup + script).first
+    end
+
+    it 'lands writes still queued when the process exits' do
+      run_child("store.write('k', 'x' * 200_000)")
+
+      expect(store.read('k')).to eq('x' * 200_000)
+    end
+
+    it 'logs writes still pending after RAILS_FAST_CACHE_EXIT_TIMEOUT' do
+      output = run_child("store.rails_fast_cache_lanes.post('k') { sleep 5 }", 'RAILS_FAST_CACHE_EXIT_TIMEOUT' => '0.2')
+
+      expect(output).to include('dropped')
     end
   end
 
   describe 'per-instance isolation' do
-    let(:other_store) { described_class.new(:memory_store) }
+    let(:store) { described_class.store(:file_store, 'tmp/cache/') }
+    let(:other_store) { described_class.store(:file_store, 'tmp/cache/') }
 
-    it 'each Store owns an independent scheduler (shutdown of one does not affect the other)' do
+    it 'each store owns its lanes (shutdown of one does not affect the other)' do
       other_store.write('iso_key', 'iso_value')
       other_store.shutdown
       store.write('iso_key2', 'iso_value2')

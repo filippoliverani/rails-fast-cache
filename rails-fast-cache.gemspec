@@ -20,7 +20,6 @@ Gem::Specification.new do |s|
 
   s.add_dependency 'activesupport', '>= 7.1'
   s.add_dependency 'brotli', '>= 0.4'
-  s.add_dependency 'concurrent-ruby', '>= 1.1'
   s.add_dependency 'msgpack', '>= 1.7'
   s.metadata['rubygems_mfa_required'] = 'true'
 end
