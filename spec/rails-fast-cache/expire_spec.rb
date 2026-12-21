@@ -316,14 +316,6 @@ describe RailsFastCache::Expire do
         store.flush
       end
 
-      def land_slowly
-        land = lambda do |writes|
-          sleep 0.2
-          store.rails_fast_cache_land(writes)
-        end
-        store.rails_fast_cache_lanes = RailsFastCache::Lanes.new(count: 1, max_queue: 10, handler: land)
-      end
-
       it 'returns the number of matching entries expired' do
         expect(store.expire_matched('views*', race_condition_ttl: 10)).to eq(2)
       end
@@ -372,7 +364,7 @@ describe RailsFastCache::Expire do
       end
 
       it 'expires a key whose write is still queued' do
-        land_slowly
+        land_slowly(store)
         store.write('views/new', 'v')
 
         expect(store.expire_matched('views/new', race_condition_ttl: 10)).to eq(1)
@@ -485,10 +477,6 @@ describe RailsFastCache::Expire do
   end
 
   context 'with an unreachable RedisCacheStore' do
-    def unreachable_redis_store(**)
-      RailsFastCache.store(:redis_cache_store, url: 'redis://127.0.0.1:1', error_handler: ->(**) {}, **)
-    end
-
     let(:store) { unreachable_redis_store(namespace: 'expire') }
 
     it 'returns false from expire without race_condition_ttl' do

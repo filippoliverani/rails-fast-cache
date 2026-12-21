@@ -145,10 +145,6 @@ describe RailsFastCache::Versioned do
 
   describe '#bump_version result' do
     context 'with an unreachable backend' do
-      def unreachable_redis_store(**)
-        RailsFastCache.store(:redis_cache_store, url: 'redis://127.0.0.1:1', error_handler: ->(**) {}, **)
-      end
-
       let(:store) { unreachable_redis_store(namespace: 'versioned') }
 
       it 'returns false when the bump does not reach the backend' do

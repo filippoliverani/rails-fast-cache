@@ -322,18 +322,6 @@ describe RailsFastCache::AsyncWrites do
       )
     end
 
-    def land_slowly
-      land = lambda do |writes|
-        sleep 0.2
-        store.rails_fast_cache_land(writes)
-      end
-      store.rails_fast_cache_lanes = RailsFastCache::Lanes.new(count: 1, max_queue: 10, handler: land)
-    end
-
-    def unreachable_redis_store(**)
-      RailsFastCache.store(:redis_cache_store, url: 'redis://127.0.0.1:1', error_handler: ->(**) {}, **)
-    end
-
     context 'with an unreachable backend' do
       let(:store) { unreachable_redis_store }
 
@@ -376,14 +364,14 @@ describe RailsFastCache::AsyncWrites do
       end
 
       it 'is readable from another store before any flush' do
-        land_slowly
+        land_slowly(store)
         store.write('k', 1, sync: true)
 
         expect(stock_reader.read('k')).to eq(1)
       end
 
       it 'lands after a queued write of the same key' do
-        land_slowly
+        land_slowly(store)
         store.write('k', 'first')
         store.write('k', 'second', sync: true)
         store.flush
@@ -392,7 +380,7 @@ describe RailsFastCache::AsyncWrites do
       end
 
       it 'stores the value of a fetch miss before fetch returns' do
-        land_slowly
+        land_slowly(store)
         store.fetch('k', sync: true) { 7 }
 
         expect(stock_reader.read('k')).to eq(7)
