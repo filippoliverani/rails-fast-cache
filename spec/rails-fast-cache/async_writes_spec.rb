@@ -315,6 +315,91 @@ describe RailsFastCache::AsyncWrites do
     end
   end
 
+  describe '#write with sync: true' do
+    def stock_reader
+      ActiveSupport::Cache::RedisCacheStore.new(
+        namespace: 'async_writes', serializer: :message_pack, compressor: RailsFastCache::BrotliCompressor
+      )
+    end
+
+    def land_slowly
+      land = lambda do |writes|
+        sleep 0.2
+        store.rails_fast_cache_land(writes)
+      end
+      store.rails_fast_cache_lanes = RailsFastCache::Lanes.new(count: 1, max_queue: 10, handler: land)
+    end
+
+    def unreachable_redis_store(**)
+      RailsFastCache.store(:redis_cache_store, url: 'redis://127.0.0.1:1', error_handler: ->(**) {}, **)
+    end
+
+    context 'with an unreachable backend' do
+      let(:store) { unreachable_redis_store }
+
+      it 'returns false when the backend is unreachable' do
+        expect(store.write('k', 1, sync: true)).to be(false)
+      end
+
+      it 'still returns true for a queued write to an unreachable backend' do
+        expect(store.write('k', 1)).to be(true)
+      end
+    end
+
+    context 'with a near cache in front of an unreachable backend' do
+      let(:store) { unreachable_redis_store(near_cache: { expires_in: 60 }) }
+
+      it 'does not keep a failed write in the near cache' do
+        store.write('k', 1, sync: true)
+
+        expect(store.read('k')).to be_nil
+      end
+    end
+
+    context 'with a circuit breaker in front of an unreachable backend' do
+      let(:store) { unreachable_redis_store(circuit_breaker: { error_threshold: 1, error_timeout: 60 }) }
+
+      it 'returns false on an open circuit' do
+        store.write('k', 1, sync: true)
+
+        expect(store.write('k', 1, sync: true)).to be(false)
+      end
+    end
+
+    context 'with a reachable backend' do
+      let(:store) { build_redis_store }
+
+      before { store.clear }
+
+      it 'returns true once the value is stored' do
+        expect(store.write('k', 1, sync: true)).to be(true)
+      end
+
+      it 'is readable from another store before any flush' do
+        land_slowly
+        store.write('k', 1, sync: true)
+
+        expect(stock_reader.read('k')).to eq(1)
+      end
+
+      it 'lands after a queued write of the same key' do
+        land_slowly
+        store.write('k', 'first')
+        store.write('k', 'second', sync: true)
+        store.flush
+
+        expect(store.read('k')).to eq('second')
+      end
+
+      it 'stores the value of a fetch miss before fetch returns' do
+        land_slowly
+        store.fetch('k', sync: true) { 7 }
+
+        expect(stock_reader.read('k')).to eq(7)
+      end
+    end
+  end
+
   describe 'on a null store' do
     let(:store) { build_store(:null_store) }
 

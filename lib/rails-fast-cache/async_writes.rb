@@ -10,9 +10,10 @@ module RailsFastCache
     def write(name, value, options = nil)
       merged = rails_fast_cache_merged_options(options)
       key = normalize_key(name, merged)
-      if merged[:unless_exist] || !rails_fast_cache_async?
+      if merged[:sync] || merged[:unless_exist] || !rails_fast_cache_async?
         rails_fast_cache_lanes.wait(key)
-        return super(name, value, merged)
+        written = super(name, value, merged.except(:sync))
+        return merged[:sync] ? written.present? : written
       end
 
       instrument(:write, key, merged) { rails_fast_cache_post(name, value, merged) }

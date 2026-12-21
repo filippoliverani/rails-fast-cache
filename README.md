@@ -57,7 +57,15 @@ Pass `:compressor` or `:serializer` to replace a default. When you pass `:coder`
 
 Inside a Rails request on Redis, Memcache and memory stores, Rails' local cache middleware closes that gap: a read after a write in the same request returns the new value. The gap stays for other threads, other processes, jobs and scripts that run outside the middleware, and for `:file_store`.
 
-Operations on one key run in the order they were called. `delete`, `increment`, `decrement`, `delete_multi`, `clear`, `cleanup`, `delete_matched` and `write(..., unless_exist: true)` wait for that key's queued writes (for `clear`, `cleanup` and `delete_matched`, all queued writes) and return what Rails returns.
+Operations on one key run in the order they were called. `delete`, `increment`, `decrement`, `delete_multi`, `clear`, `cleanup`, `delete_matched`, `write(..., unless_exist: true)` and `write(..., sync: true)` wait for that key's queued writes (for `clear`, `cleanup` and `delete_matched`, all queued writes) and return what Rails returns.
+
+When another process must see a value as soon as the call returns, pass `sync: true`:
+
+```ruby
+Rails.cache.write('k', value, sync: true) # => true when stored, false when not
+```
+
+It runs on the calling thread after the key's queued writes and returns `true` or `false`, never `nil`. It goes through the near cache and the circuit breaker: a failed write is not kept near, and a write skipped on an open circuit returns `false`. `fetch('k', sync: true) { ... }` stores a miss the same way before returning. `write_multi` and `fetch_multi` do not apply `sync:`.
 
 `write` serializes the value when you call it, so changing the object afterwards does not change what is cached. Compression runs in the background with the write.
 
@@ -256,7 +264,7 @@ Each store flushes its queued writes when the process exits, for up to `RAILS_FA
 
 ## Instrumentation
 
-`cache_write.active_support` and `cache_write_multi.active_support` fire on the calling thread. Their duration does not include the backend write, except for a synchronous `write_multi`.
+`cache_write.active_support` and `cache_write_multi.active_support` fire on the calling thread. Their duration does not include the backend write, except for a synchronous `write_multi` and a `write` with `sync: true`.
 
 ## Upgrading from 2.x
 

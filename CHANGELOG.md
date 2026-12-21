@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+
+- `write(name, value, sync: true)` stores the value on the calling thread, after the key's queued writes, and returns `true` or `false`. `fetch(name, sync: true) { ... }` stores a miss the same way. `write_multi` and `fetch_multi` do not apply `sync:`.
+
 ### Changed
 
 - Behavior change: `:memory_store` and `:null_store` no longer get MessagePack, and keep Rails' own coder. Pass `serializer: :message_pack` to keep it.
