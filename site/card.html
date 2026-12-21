@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>rails-fast-cache share card</title>
+    <style>
+      @font-face {
+        font-family: "Rubik";
+        src: url("src/fonts/rubik-latin-wght-normal.woff2") format("woff2");
+        font-weight: 300 900;
+      }
+
+      @font-face {
+        font-family: "JetBrains Mono";
+        src: url("src/fonts/jetbrains-mono-latin-wght-normal.woff2") format("woff2");
+        font-weight: 100 800;
+      }
+
+      body {
+        margin: 0;
+        width: 1200px;
+        height: 630px;
+        overflow: hidden;
+        background: #FFFFFF;
+        color: #1E293B;
+        font-family: "Rubik", sans-serif;
+      }
+
+      .top {
+        display: flex;
+        align-items: center;
+        gap: 56px;
+        height: 510px;
+        padding: 0 96px;
+        box-sizing: border-box;
+      }
+
+      .top img {
+        display: block;
+        margin-left: -52px;
+      }
+
+      h1 {
+        margin: 0;
+        font-size: 72px;
+        line-height: 80px;
+        font-weight: 600;
+      }
+
+      p {
+        margin: 16px 0 0;
+        font-size: 32px;
+        line-height: 42px;
+        color: #475569;
+      }
+
+      .strip {
+        display: flex;
+        align-items: center;
+        height: 120px;
+        padding: 0 96px;
+        background: #1E293B;
+        color: #F8FAFC;
+        font: 400 28px/1 "JetBrains Mono", monospace;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="top">
+      <img src="public/logo.svg" width="280" height="280" alt="" />
+      <div>
+        <h1>rails-fast-cache</h1>
+        <p>Background writes and a near cache for Rails.cache</p>
+      </div>
+    </div>
+    <div class="strip">gem 'rails-fast-cache'</div>
+  </body>
+</html>

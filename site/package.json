@@ -1,0 +1,18 @@
+{
+  "name": "rails-fast-cache-site",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "ASTRO_TELEMETRY_DISABLED=1 astro dev",
+    "build": "node drift.mjs && ASTRO_TELEMETRY_DISABLED=1 astro build",
+    "preview": "ASTRO_TELEMETRY_DISABLED=1 astro preview",
+    "deploy": "npm run build && CF_SEND_TELEMETRY=false cf deploy --prebuilt"
+  },
+  "dependencies": {
+    "@astrojs/cloudflare": "^15.0.0",
+    "astro": "^7.5.2"
+  },
+  "devDependencies": {
+    "cf": "^1.2.0"
+  }
+}

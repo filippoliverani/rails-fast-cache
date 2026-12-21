@@ -1,0 +1,168 @@
+---
+import Feature from "../components/Feature.astro";
+import { install, headline, features, requirements, benchmark } from "../../facts.mjs";
+import { cells, html } from "../../inline.mjs";
+import "../styles/site.css";
+import rubik from "../fonts/rubik-latin-wght-normal.woff2?url";
+import jetbrainsMono from "../fonts/jetbrains-mono-latin-wght-normal.woff2?url";
+
+const title = "rails-fast-cache: Rails.cache writes that don't wait";
+const description = "A Ruby gem that wraps your Rails cache store: writes run in the background, and a near cache answers repeated reads from the process's own memory.";
+const caption = "Microseconds per call, stock Rails against rails-fast-cache";
+const card = new URL("/card.png", Astro.site).href;
+const github = "https://github.com/filippoliverani/rails-fast-cache";
+const rubygems = "https://rubygems.org/gems/rails-fast-cache";
+
+// README facts carry no closing period; the page writes them as sentences.
+const sentences = (...facts) => facts.map((fact) => `${html(fact)}.`).join(" ");
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={Astro.site} />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="rails-fast-cache" />
+    <meta property="og:url" content={Astro.site} />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:image" content={card} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="The rails-fast-cache mark and name above the Gemfile line gem 'rails-fast-cache'." />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="preload" as="font" type="font/woff2" href={rubik} crossorigin />
+    <link rel="preload" as="font" type="font/woff2" href={jetbrainsMono} crossorigin />
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="wrap">
+        <img src="/logo.svg" width="48" height="48" alt="" />
+        <span class="site-name">rails-fast-cache</span>
+      </div>
+    </header>
+
+    <main>
+      <section class="hero">
+        <div class="wrap">
+          <h1>Cache writes that don't make the request wait</h1>
+          <p class="lede" set:html={sentences(...headline)} />
+          <p class="drop-in" set:html={sentences(install.dropIn)} />
+          <pre tabindex="0"><code><span class="comment"># Gemfile</span>
+{install.gemfile}
+
+<span class="comment"># config/application.rb</span>
+{install.config}</code></pre>
+          <p class="links"><a href={github}>Source on GitHub</a> <a href={rubygems}>RubyGems</a></p>
+        </div>
+      </section>
+
+      <section>
+        <div class="wrap changes">
+          <h2>What changes</h2>
+          <ul>
+            <li><strong>Writes run in the background.</strong><p><code>write</code> and <code>fetch</code> hand the value to a background lane and return.</p></li>
+            <li><strong>MessagePack instead of Marshal.</strong><p>The default serializer on Redis, file and Memcache stores.</p></li>
+            <li><strong>Brotli instead of Zlib.</strong><p>The default compressor on Redis, file and Memcache stores.</p></li>
+            <li><strong>An optional near cache.</strong><p>Recent values stay in the process's own memory, so repeated reads skip the backend.</p></li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="band">
+        <div class="wrap">
+          <h2>The benchmark</h2>
+          <p set:html={`${sentences(benchmark.script, benchmark.setup, benchmark.proxy)} <a href="${github}/tree/main/benchmarks">Run it yourself</a>.`} />
+          <div class="table-scroll" role="region" aria-label={caption} tabindex="0">
+            <table>
+              <caption class="sr-only">{caption}</caption>
+              <thead>
+                <tr>
+                  {cells(benchmark.header).map((cell) => (cell ? <th scope="col" set:html={html(cell)} /> : <td />))}
+                </tr>
+              </thead>
+              <tbody>
+                {benchmark.rows.map((row) => {
+                  const [label, ...figures] = cells(row);
+                  return (
+                    <tr>
+                      <th scope="row" set:html={html(label)} />
+                      {figures.map((figure) => <td set:html={html(figure)} />)}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section class="features" aria-labelledby="features-title">
+        <div class="wrap">
+          <h2 id="features-title">What else it does</h2>
+        </div>
+
+        <Feature name="Near cache" title="Repeated reads skip the network" code={features.nearCache}>
+          Values stay in the process's memory and answer reads from there. <code>expires_in</code> is how long a process may keep answering after another process changed a value; keys that change with their content, like Rails fragment and Active Record cache keys, are never stale. <code>size:</code> caps the memory of each process.
+        </Feature>
+
+        <Feature name="Coalesced misses" title="One block per missed key" code={features.coalesce}>
+          When threads of one process miss the same key at the same time, only the first runs the block, and the others return its value. The store writes the key once. It is on by default for <code>fetch</code> and <code>fetch_multi</code>; this line turns it off.
+        </Feature>
+
+        <Feature name="Circuit breaker" title="Stop waiting on a Redis that stopped answering" code={features.circuitBreaker}>
+          When Redis accepts connections and stops answering, every read waits out the timeouts. After <code>error_threshold</code> failures in a row the breaker skips Redis, and operations return what Rails returns on an error. <code>error_timeout</code> seconds after the last failure, one operation tries Redis again.
+        </Feature>
+
+        <Feature name="TTL jitter" title="Keys written together don't expire together" code={features.jitter}>
+          Keys written at once with the same <code>expires_in</code> expire at once and are recomputed at once. <code>expires_in_jitter:</code> draws each write's expiry within that ratio either side of <code>expires_in</code>. The default is no jitter.
+        </Feature>
+
+        <Feature name="Versioned fetch" title="One frozen copy per process for large values" code={features.versioned}>
+          For large values that rarely change, like translations or configuration, <code>fetch_versioned</code> keeps a deep-frozen copy and touches no backend between revalidations. Every <code>revalidate_after</code> seconds it reads a small version key, and <code>bump_version</code> makes every process load the new value.
+        </Feature>
+      </section>
+
+      <section>
+        <div class="wrap prose">
+          <h2>When not to use it</h2>
+          <ul>
+            <li>Another process must see a value the moment <code>write</code> returns. Background writes leave a short gap.</li>
+            <li>You cache custom classes and can't register MessagePack serializers for them.</li>
+            <li>You need every intermediate value of a key to reach the backend. A key written several times while its lane is busy is stored once, with the last value.</li>
+          </ul>
+        </div>
+      </section>
+
+      <section>
+        <div class="wrap end">
+          <div class="requirements">
+            <h2>Requirements</h2>
+            <ul>
+              {requirements.map((item) => <li set:html={html(item)} />)}
+            </ul>
+          </div>
+          <div class="close">
+            <h2>The whole setup</h2>
+            <pre tabindex="0"><code><span class="comment"># Gemfile</span>
+{install.gemfile}
+
+<span class="comment"># config/application.rb</span>
+{install.config}</code></pre>
+            <p set:html={sentences(install.options)} />
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <div class="wrap">
+        <p>MIT. Made by Filippo Liverani. <a href={github}>Source on GitHub</a>.</p>
+      </div>
+    </footer>
+  </body>
+</html>

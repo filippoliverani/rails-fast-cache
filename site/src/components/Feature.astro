@@ -1,0 +1,12 @@
+---
+const { name, title, code } = Astro.props;
+const lines = [code].flat().join("\n");
+---
+<section class="feature">
+  <div class="wrap">
+    <p class="feature-name">{name}</p>
+    <h3>{title}</h3>
+    <p class="feature-text"><slot /></p>
+    <pre tabindex="0"><code>{lines}</code></pre>
+  </div>
+</section>
