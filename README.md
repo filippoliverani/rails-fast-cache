@@ -23,7 +23,7 @@ That's the whole setup. Every option `config.cache_store` accepts works here, pa
 
 ## What changes
 
-- **Writes run in the background.** `write` and `fetch` hand the value to a background lane and return. Writes to one key keep the order you made them in, and a busy lane stores everything that queued up in one round trip.
+- **Writes run in the background.** `write` and `fetch` hand the value to a background lane and return. Writes to one key keep the order you made them in, and a busy lane stores everything that queued up in one round trip. `:null_store` and `:memory_store` write on the calling thread.
 - **MessagePack instead of Marshal** as the default serializer on Redis, file and Memcache stores.
 - **Brotli instead of Zlib** as the default compressor on Redis, file and Memcache stores.
 - **An optional near cache** keeps recent values in the process's own memory, so repeated reads skip the backend entirely.

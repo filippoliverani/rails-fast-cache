@@ -2,7 +2,7 @@
 
 module RailsFastCache
   module AsyncWrites
-    LOCAL_CACHE = ActiveSupport::Cache::Strategy::LocalCache
+    NOT_BACKENDS = [ActiveSupport::Cache::Strategy::LocalCache, ActiveSupport::Cache::NullStore].freeze
     Write = Data.define(:payload, :options)
 
     attr_accessor :rails_fast_cache_lanes, :rails_fast_cache_jitter
@@ -95,7 +95,7 @@ module RailsFastCache
       return @rails_fast_cache_async if defined?(@rails_fast_cache_async)
 
       implementation = method(:write_serialized_entry)
-      implementation = implementation.super_method while implementation&.owner == LOCAL_CACHE
+      implementation = implementation.super_method while NOT_BACKENDS.include?(implementation&.owner)
       @rails_fast_cache_async = !implementation.nil?
     rescue NameError
       @rails_fast_cache_async = false

@@ -315,6 +315,18 @@ describe RailsFastCache::AsyncWrites do
     end
   end
 
+  describe 'on a null store' do
+    let(:store) { build_store(:null_store) }
+
+    it 'starts no lane thread' do
+      expect { store.write('k', 1) }.not_to(change { Thread.list.size })
+    end
+
+    it 'returns what NullStore#write returns' do
+      expect(store.write('k', 1)).to be(true)
+    end
+  end
+
   describe 'a failed write' do
     let!(:store) { build_store(:file_store, '/dev/null/cache') }
     let(:log) { StringIO.new }
