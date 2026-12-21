@@ -154,6 +154,21 @@ end
 
 Override the private `cache_store` method to walk another store.
 
+After each page, the last one included, the job calls the private `after_page(step, scanned)`, which does nothing by default. `scanned` is the number of keys the page returned for the glob, whether or not they were expired, and can be 0. Override it to pace the walk or to checkpoint:
+
+```ruby
+class PacedExpireJob < RailsFastCache::ExpireJob
+  private
+
+  def after_page(step, scanned)
+    sleep 0.05 if scanned.positive?
+    step.checkpoint!
+  end
+end
+```
+
+The job counts `scanned` with a block it passes to `expire_matched_page`, so a `cache_store` that forwards `expire_matched_page` must pass on the block it is given.
+
 ## TTL jitter
 
 Keys written together with the same `expires_in` expire together and are recomputed together. `expires_in_jitter:` spreads them out:

@@ -6,6 +6,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Added
 
+- `RailsFastCache::ExpireJob` calls the private `after_page(step, scanned)` after each page, with the number of keys the page scanned. It does nothing by default; subclasses override it to pace the walk or checkpoint.
 - `write(name, value, sync: true)` stores the value on the calling thread, after the key's queued writes, and returns `true` or `false`. `fetch(name, sync: true) { ... }` stores a miss the same way. `write_multi` and `fetch_multi` do not apply `sync:`.
 
 ### Changed
