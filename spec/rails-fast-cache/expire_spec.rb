@@ -155,6 +155,18 @@ describe RailsFastCache::Expire do
     end
   end
 
+  context 'with a NullStore' do
+    let(:store) { RailsFastCache.store(:null_store) }
+
+    it 'expire_matched_page returns no cursor and no count' do
+      expect(store.expire_matched_page('*', { race_condition_ttl: 120 })).to eq([nil, 0])
+    end
+
+    it 'expire_matched returns 0' do
+      expect(store.expire_matched('*', race_condition_ttl: 120)).to eq(0)
+    end
+  end
+
   context 'with a RedisCacheStore' do
     let(:store) { RailsFastCache.store(:redis_cache_store, namespace: 'expire') }
 

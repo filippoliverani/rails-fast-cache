@@ -9,6 +9,7 @@ require_relative 'rails-fast-cache/circuit_breaker'
 require_relative 'rails-fast-cache/coalesce'
 require_relative 'rails-fast-cache/expire'
 require_relative 'rails-fast-cache/expire/memory'
+require_relative 'rails-fast-cache/expire/null'
 require_relative 'rails-fast-cache/expire/redis'
 require_relative 'rails-fast-cache/fetch_multi'
 require_relative 'rails-fast-cache/jitter'
@@ -45,6 +46,7 @@ module RailsFastCache
     store.extend(Expire)
     store.extend(Expire::Redis) if Expire::Redis.patchable?(store)
     store.extend(Expire::Memory) if name == :memory_store
+    store.extend(Expire::Null) if name == :null_store
   end
 
   def self.extend_circuit_breaker(store, options)

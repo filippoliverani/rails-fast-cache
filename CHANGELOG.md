@@ -13,6 +13,10 @@ All notable changes to this project are documented in this file. The format foll
 - Behavior change: `:memory_store` and `:null_store` no longer get MessagePack, and keep Rails' own coder. Pass `serializer: :message_pack` to keep it.
 - Behavior change: a wrapped `:null_store` writes on the calling thread and starts no lane thread.
 
+### Fixed
+
+- `expire_matched` and `expire_matched_page` on `:null_store` return `0` and `[nil, 0]` instead of raising `NotImplementedError`.
+
 ## [3.1.0] - 2026-12-18
 
 ### Added

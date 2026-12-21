@@ -121,6 +121,7 @@ cursor, count = Rails.cache.expire_matched_page('views/*', { race_condition_ttl:
 |---|---|---|
 | Redis | in place, one Lua script call per 100 keys | yes, with `SCAN` |
 | `:memory_store` | yes | yes, one page |
+| `:null_store` | no-op | no-op |
 | `:file_store`, `:mem_cache_store` | yes | raises `NotImplementedError` |
 | `Redis::Distributed` | yes | raises `NotImplementedError` |
 
