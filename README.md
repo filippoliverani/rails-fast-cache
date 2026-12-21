@@ -285,6 +285,14 @@ Each store flushes its queued writes when the process exits, for up to `RAILS_FA
 
 `cache_write.active_support` and `cache_write_multi.active_support` fire on the calling thread. Their duration does not include the backend write, except for a synchronous `write_multi` and a `write` with `sync: true`.
 
+## Upgrading from 3.x
+
+- `:memory_store` and `:null_store` keep Rails' own coder instead of MessagePack. Pass `serializer: :message_pack` to keep the 3.x behavior.
+- A wrapped `:null_store` writes on the calling thread and starts no lane thread.
+- `bump_version` writes a new version key instead of deleting it, and returns `true` when the new version reached the backend and `false` when it did not. It returned `nil`.
+- On a store that keeps nothing, like `:null_store`, `fetch_versioned` runs its block once per process instead of once per `revalidate_after`, and again after the process's own `bump_version`.
+- `expire`, `expire_multi` and `expire_matched` leave an entry the store cannot decode, like a raw counter or a `raw: true` value, and do not count it. `delete` and `delete_matched` still remove it.
+
 ## Upgrading from 2.x
 
 - `RailsFastCache::Store.new(:x, opts)` becomes `RailsFastCache.store(:x, **opts)`.
