@@ -39,7 +39,7 @@ module RailsFastCache
 
     def rails_fast_cache_expire_entries(keys, options)
       ttl = options[:race_condition_ttl].to_i
-      count = ttl.positive? ? rails_fast_cache_mark_expired(keys, ttl, options) : delete_multi_entries(keys, **options)
+      count = ttl.positive? ? rails_fast_cache_mark_expired(keys, ttl, options) : rails_fast_cache_delete(keys, options)
       keys.each { |key| local_cache&.delete_entry(key) } if respond_to?(:local_cache, true)
       count
     end
@@ -48,10 +48,13 @@ module RailsFastCache
       keys.count { |key| rails_fast_cache_expire_entry(key, ttl, options) }
     end
 
+    def rails_fast_cache_delete(keys, options)
+      keys.count { |key| read_entry(key, **options) && delete_entry(key, **options) }
+    end
+
     def rails_fast_cache_expire_entry(key, ttl, options)
       entry = read_entry(key, **options)
-      return delete_entry(key, **options) unless entry
-      return false if entry.expired?
+      return false if entry.nil? || entry.expired?
 
       entry.expires_at = Time.now.to_f
       write_entry(key, entry, **options, expires_in: ttl * 2)

@@ -100,7 +100,7 @@ The other keys of `near_cache:` go to `ActiveSupport::Cache::MemoryStore`, so `s
 Deleting a hot key sends every reader to recompute it at once. Expiring it keeps the old value in the backend for `race_condition_ttl` seconds: the first `fetch` with `race_condition_ttl` recomputes, and the other readers get the old value until it is done.
 
 ```ruby
-Rails.cache.expire('products/42', race_condition_ttl: 10)                 # => true when an entry was expired or deleted
+Rails.cache.expire('products/42', race_condition_ttl: 10)                 # => true when an entry was expired
 Rails.cache.expire_multi(%w[products/1 products/2], race_condition_ttl: 10) # => 2
 Rails.cache.expire_matched('views/products*', race_condition_ttl: 10)      # => number of entries expired
 Rails.cache.expire_matched('views/*', race_condition_ttl: 10) { |key| key.end_with?('/en') }
@@ -110,7 +110,7 @@ cursor, count = Rails.cache.expire_matched_page('views/*', { race_condition_ttl:
 - `race_condition_ttl` comes from the call or from the store's options. The entry stays in the backend for twice that long, as Rails does when it serves a stale entry.
 - Without a `race_condition_ttl` of at least one second the entry is deleted, since readers that pass no `race_condition_ttl` would delete it on their first read anyway. Rails rounds it down to whole seconds, and so does `expire`.
 - An entry that is already expired is left alone, so expiring it twice does not keep the old value longer.
-- An entry the store cannot decode, like a raw counter, is deleted.
+- An entry the store cannot decode, like a raw counter or a `raw: true` value, is left alone and not counted, with or without `race_condition_ttl`. `delete` and `delete_matched` remove it. On `:memory_store` and `:file_store` a counter is an ordinary entry, and is expired or deleted like one.
 - The matcher is a glob string. The store's namespace is added to it, and the block gets each key without the namespace.
 - `expire_matched_page` returns the cursor of the next page and the count. Pass `cursor: nil` to start; a `nil` cursor back means the walk is done. The cursor is opaque.
 - On Redis, errors from the Lua script and from `SCAN` raise, as `delete_matched` does. Deleting, and reading and rewriting each entry, go through Rails' failsafe as `delete` does: the store's error handler gets the error and the entry counts as not expired.

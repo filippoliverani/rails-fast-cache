@@ -22,12 +22,16 @@ module RailsFastCache
               if left < 0 or left > ttl then redis.call('PEXPIRE', key, ttl) end
               expired = expired + 1
             end
-          elseif #head > 0 then
-            redis.call('UNLINK', key)
-            expired = expired + 1
           end
         end
         return expired
+      LUA
+      DELETE_SCRIPT = <<~LUA
+        local deleted = 0
+        for _, key in ipairs(KEYS) do
+          if redis.call('GETRANGE', key, 0, 1) == ARGV[1] then deleted = deleted + redis.call('UNLINK', key) end
+        end
+        return deleted
       LUA
 
       def self.patchable?(store)
@@ -55,6 +59,14 @@ module RailsFastCache
         now = Time.now.to_f
         argv = [now, [now].pack('E'), (ttl * 2000).ceil, SIGNATURE]
         keys.each_slice(BATCH).sum { |batch| redis.then { |client| client.eval(SCRIPT, keys: batch, argv:) } }
+      end
+
+      def rails_fast_cache_delete(keys, _options)
+        failsafe(:delete_multi_entries, returning: 0) do
+          keys.each_slice(BATCH).sum do |batch|
+            redis.then { |client| client.eval(DELETE_SCRIPT, keys: batch, argv: [SIGNATURE]) }
+          end
+        end
       end
 
       def rails_fast_cache_key_page(pattern, cursor)

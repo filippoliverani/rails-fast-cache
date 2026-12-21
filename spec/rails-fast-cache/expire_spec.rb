@@ -216,17 +216,30 @@ describe RailsFastCache::Expire do
         expect(read_during_fetch('k', race_condition_ttl: 10)).to be_nil
       end
 
-      it 'returns true for an entry it cannot decode' do
+      it 'returns false for an entry it cannot decode' do
         store.increment('counter')
 
-        expect(store.expire('counter', race_condition_ttl: 10)).to be(true)
+        expect(store.expire('counter', race_condition_ttl: 10)).to be(false)
       end
 
-      it 'deletes an entry it cannot decode' do
+      it 'leaves an entry it cannot decode' do
         store.increment('counter')
         store.expire('counter', race_condition_ttl: 10)
 
-        expect(store.read('counter', raw: true)).to be_nil
+        expect(store.read('counter', raw: true)).to eq('1')
+      end
+
+      it 'returns false for an entry it cannot decode without race_condition_ttl' do
+        store.increment('counter')
+
+        expect(store.expire('counter')).to be(false)
+      end
+
+      it 'leaves an entry it cannot decode without race_condition_ttl' do
+        store.increment('counter')
+        store.expire('counter')
+
+        expect(store.read('counter', raw: true)).to eq('1')
       end
 
       it 'waits for a queued write of the key' do
@@ -338,6 +351,26 @@ describe RailsFastCache::Expire do
         expect(keys.sort).to eq(%w[views/a views/b])
       end
 
+      it 'does not count an entry it cannot decode' do
+        store.increment('views/counter')
+
+        expect(store.expire_matched('views*', race_condition_ttl: 10)).to eq(2)
+      end
+
+      it 'leaves a counter under the glob' do
+        store.increment('views/counter')
+        store.expire_matched('views*', race_condition_ttl: 10)
+
+        expect(store.read('views/counter', raw: true)).to eq('1')
+      end
+
+      it 'leaves a counter under the glob without race_condition_ttl' do
+        store.increment('views/counter')
+        store.expire_matched('views*')
+
+        expect(store.read('views/counter', raw: true)).to eq('1')
+      end
+
       it 'expires a key whose write is still queued' do
         land_slowly
         store.write('views/new', 'v')
@@ -427,6 +460,39 @@ describe RailsFastCache::Expire do
 
         expect(store.expire_multi(%w[k other missing], race_condition_ttl: 10)).to eq(2)
       end
+    end
+  end
+
+  context 'with a RedisCacheStore and a coder that reads an undecodable value as nil' do
+    let(:coder) { ActiveSupport::Cache::SerializerWithFallback::Marshal71WithFallback }
+    let(:store) { RailsFastCache.store(:redis_cache_store, namespace: 'expire', coder:) }
+
+    before { store.increment('counter') }
+
+    describe '#expire' do
+      it 'leaves an entry it cannot decode' do
+        store.expire('counter', race_condition_ttl: 10)
+
+        expect(store.read('counter', raw: true)).to eq('1')
+      end
+
+      it 'leaves an entry it cannot decode without race_condition_ttl' do
+        store.expire('counter')
+
+        expect(store.read('counter', raw: true)).to eq('1')
+      end
+    end
+  end
+
+  context 'with an unreachable RedisCacheStore' do
+    def unreachable_redis_store(**)
+      RailsFastCache.store(:redis_cache_store, url: 'redis://127.0.0.1:1', error_handler: ->(**) {}, **)
+    end
+
+    let(:store) { unreachable_redis_store(namespace: 'expire') }
+
+    it 'returns false from expire without race_condition_ttl' do
+      expect(store.expire('k')).to be(false)
     end
   end
 
