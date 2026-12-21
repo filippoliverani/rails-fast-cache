@@ -103,9 +103,7 @@ module RailsFastCache
 
     def merged_options(call_options) = rails_fast_cache_jitter.mark_exact(super, call_options)
 
-    def rails_fast_cache_merged_options(options)
-      rails_fast_cache_jitter.apply(merged_options(options))
-    end
+    def rails_fast_cache_merged_options(options) = rails_fast_cache_jitter.apply(merged_options(options))
 
     def rails_fast_cache_wait(name, options) = rails_fast_cache_lanes.wait(normalize_key(name, merged_options(options)))
 
