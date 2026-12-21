@@ -26,10 +26,10 @@ module RailsFastCache
     def bump_version(name, options = nil)
       scope = options.to_h.slice(:namespace)
       previous = read([name, 'version'], scope)
-      delete([name, 'version'], scope)
-      delete([name, previous], scope) if previous
+      bumped = write([name, 'version'], SecureRandom.hex(8), **scope, sync: true, expires_in: nil)
+      delete([name, previous], scope) if previous && bumped
       rails_fast_cache_keep_copy(name, scope, nil)
-      nil
+      bumped
     end
 
     private

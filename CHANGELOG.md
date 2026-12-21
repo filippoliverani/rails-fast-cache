@@ -13,6 +13,7 @@ All notable changes to this project are documented in this file. The format foll
 
 - Behavior change: `:memory_store` and `:null_store` no longer get MessagePack, and keep Rails' own coder. Pass `serializer: :message_pack` to keep it.
 - Behavior change: a wrapped `:null_store` writes on the calling thread and starts no lane thread.
+- `bump_version` writes a new version key on the calling thread instead of deleting it, and returns `true` when the new version reached the backend and `false` when it did not. It returned `nil`.
 - Behavior change: `expire`, `expire_multi` and `expire_matched` leave an entry the store cannot decode, like a raw counter or a `raw: true` value, and do not count it. This holds when they mark entries expired (`race_condition_ttl` of one second or more) and when they delete them (no `race_condition_ttl`, or under one second). `delete` and `delete_matched` still remove it.
 
 ### Fixed

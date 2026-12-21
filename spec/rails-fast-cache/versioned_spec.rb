@@ -114,6 +114,34 @@ describe RailsFastCache::Versioned do
     end
   end
 
+  describe '#bump_version result' do
+    context 'with an unreachable backend' do
+      def unreachable_redis_store(**)
+        RailsFastCache.store(:redis_cache_store, url: 'redis://127.0.0.1:1', error_handler: ->(**) {}, **)
+      end
+
+      let(:store) { unreachable_redis_store(namespace: 'versioned') }
+
+      it 'returns false when the bump does not reach the backend' do
+        expect(store.bump_version('config')).to be(false)
+      end
+    end
+
+    context 'with a memory store' do
+      let(:store) { RailsFastCache.store(:memory_store) }
+
+      it 'returns true with no published version' do
+        expect(store.bump_version('config')).to be(true)
+      end
+
+      it 'returns true with a published version' do
+        fetch_config
+
+        expect(store.bump_version('config')).to be(true)
+      end
+    end
+  end
+
   describe '#bump_version with a namespace' do
     def fetch_in(namespace, value) = store.fetch_versioned('config', namespace:, revalidate_after: 0) { value }
 
