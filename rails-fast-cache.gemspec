@@ -12,9 +12,11 @@ Gem::Specification.new do |s|
   s.authors = ['Filippo Liverani']
   s.email = ['1382917+filippoliverani@users.noreply.github.com']
   s.description = 'Your Rails cache store, with writes that run in the background and an optional near cache ' \
-                  'that answers reads from process memory. Rails.cache stays the ActiveSupport::Cache store ' \
-                  'you already use, with MessagePack and Brotli as defaults.'
-  s.summary = 'Background writes, a near cache and MessagePack and Brotli defaults for Rails.cache'
+                  'that answers reads from process memory. When threads miss the same key, one runs the block ' \
+                  'and the others wait for its value. On Redis, a circuit breaker stops calling the server ' \
+                  'after repeated connection errors. Rails.cache stays the ActiveSupport::Cache store you ' \
+                  'already use, with MessagePack and Brotli as defaults.'
+  s.summary = 'Background writes, a near cache, miss coalescing and a Redis circuit breaker for Rails.cache'
   s.homepage = 'https://github.com/filippoliverani/rails-fast-cache'
   s.files = `git ls-files lib LICENSE.txt README.md`.split($RS)
   s.require_paths = ['lib']
