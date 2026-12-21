@@ -197,7 +197,7 @@ Rails.cache.bump_version('i18n/translations')
 ```
 
 - Between revalidations a call touches no backend and copies nothing.
-- Every `revalidate_after` seconds (default 5) it reads a small version key, and reads the value again only when the version changed.
+- Every `revalidate_after` seconds (default 5) it reads a small version key, and reads the value again only when the version changed. The interval counts from the read of the version key, so a slow block does not postpone the next check.
 - The process keeps a deep-frozen copy: changing it raises `FrozenError`. The object the block returns stays as it was.
 - `bump_version` makes every process load a new value at its next revalidation.
 - The other options go to `fetch` for the value key. `namespace:` applies to the version key and the copy too, so pass the same one to `bump_version`.

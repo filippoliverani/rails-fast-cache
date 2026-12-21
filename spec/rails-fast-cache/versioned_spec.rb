@@ -87,6 +87,13 @@ describe RailsFastCache::Versioned do
 
       expect(read_keys_during { fetch_config }).to eq(['versioned:config/version'])
     end
+
+    it 'counts revalidate_after from the read of the version pointer' do
+      store.fetch_versioned('config', revalidate_after: 5) { 'old'.tap { travel 4.seconds } }
+      travel 2.seconds
+
+      expect(read_keys_during { fetch_config }).to eq(['versioned:config/version'])
+    end
   end
 
   describe '#bump_version' do

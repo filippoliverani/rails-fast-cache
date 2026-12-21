@@ -18,6 +18,7 @@ All notable changes to this project are documented in this file. The format foll
 ### Fixed
 
 - `expire_matched` and `expire_matched_page` on `:null_store` return `0` and `[nil, 0]` instead of raising `NotImplementedError`.
+- `fetch_versioned` counts `revalidate_after` from the read of the version key, not from the end of the block, so a slow block no longer postpones the next check.
 
 ## [3.1.0] - 2026-12-18
 

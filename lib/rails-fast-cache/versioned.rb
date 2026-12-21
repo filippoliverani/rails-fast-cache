@@ -35,9 +35,10 @@ module RailsFastCache
     private
 
     def rails_fast_cache_revalidate(name, scope, copy, options, &)
+      checked_at = Time.now.to_f
       version = rails_fast_cache_version(name, scope) || copy&.version || SecureRandom.hex(8)
       value = copy&.version == version ? copy.value : rails_fast_cache_load(name, version, options, &)
-      rails_fast_cache_keep_copy(name, scope, Copy.new(version:, value:, checked_at: Time.now.to_f))
+      rails_fast_cache_keep_copy(name, scope, Copy.new(version:, value:, checked_at:))
     end
 
     def rails_fast_cache_version(name, scope) = read([name, 'version'], scope) || rails_fast_cache_publish(name, scope)
