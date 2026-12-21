@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [4.0.0] - 2026-12-21
+
 ### Added
 
 - `RailsFastCache::ExpireJob` calls the private `after_page(step, scanned)` after each page, with the number of keys the page scanned. It does nothing by default, and a subclass overrides it to pace the walk or to checkpoint.
@@ -117,7 +119,8 @@ No code changes from 2.0.0. Tagged but never published to RubyGems.
 - Brotli is the default compressor instead of Zlib.
 - MessagePack is the default serializer instead of Marshal.
 
-[Unreleased]: https://github.com/filippoliverani/rails-fast-cache/compare/v3.1.0...HEAD
+[Unreleased]: https://github.com/filippoliverani/rails-fast-cache/compare/v4.0.0...HEAD
+[4.0.0]: https://github.com/filippoliverani/rails-fast-cache/compare/v3.1.0...v4.0.0
 [3.1.0]: https://github.com/filippoliverani/rails-fast-cache/compare/v3.0.0...v3.1.0
 [3.0.0]: https://github.com/filippoliverani/rails-fast-cache/compare/v2.0.2...v3.0.0
 [2.0.2]: https://github.com/filippoliverani/rails-fast-cache/compare/v2.0.1...v2.0.2
