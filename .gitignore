@@ -2,3 +2,9 @@ Gemfile.lock
 *.gem
 tmp
 benchmarks/data.bin
+
+# the promo site's installed packages and build output
+site/node_modules
+site/dist
+site/.astro
+site/.cloudflare
