@@ -19,6 +19,7 @@ require_relative 'rails-fast-cache/versioned'
 module RailsFastCache
   autoload :ExpireJob, 'rails-fast-cache/expire_job'
 
+  OWN_CODER = %i[memory_store null_store].freeze
   OPTIONS = { near_cache: nil, expires_in_jitter: 0, coalesce: true, circuit_breaker: nil }.freeze
 
   def self.store(name, *parameters, **options)
@@ -33,9 +34,9 @@ module RailsFastCache
   end
 
   def self.store_options(name, options)
-    return options if options.key?(:coder)
+    return options if options.key?(:coder) || OWN_CODER.include?(name)
 
-    options[:compressor] ||= BrotliCompressor unless name == :memory_store
+    options[:compressor] ||= BrotliCompressor
     options[:serializer] ||= :message_pack
     options
   end

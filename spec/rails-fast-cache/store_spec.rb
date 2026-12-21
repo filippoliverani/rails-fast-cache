@@ -61,6 +61,51 @@ describe RailsFastCache, '.store' do
     end
   end
 
+  describe 'serializer and compressor defaults' do
+    let(:marshal) { ActiveSupport::Cache::SerializerWithFallback::Marshal71WithFallback }
+    let(:redis_store) { described_class.store(:redis_cache_store, namespace: 'store_spec', **coder_options) }
+    let(:coder_options) { {} }
+
+    before { stub_const('StoreSpecValue', Struct.new(:a)) }
+
+    after { redis_store.shutdown }
+
+    def stock_reader(**options) = ActiveSupport::Cache::RedisCacheStore.new(namespace: 'store_spec', **options)
+
+    it 'a memory store reads back a value MessagePack cannot serialize' do
+      store.write('k', StoreSpecValue.new(1))
+
+      expect(store.read('k')).to eq(StoreSpecValue.new(1))
+    end
+
+    it 'a memory store keeps its DupCoder' do
+      expect(store.instance_variable_get(:@coder)).to be(ActiveSupport::Cache::MemoryStore::DupCoder)
+    end
+
+    it 'a null store returns the block value from fetch' do
+      expect(described_class.store(:null_store).fetch('k') { StoreSpecValue.new(1) }).to eq(StoreSpecValue.new(1))
+    end
+
+    context 'with an explicit Marshal serializer and Zlib compressor' do
+      let(:coder_options) { { serializer: marshal, compressor: Zlib } }
+
+      it 'a Redis store writes Marshal and Zlib' do
+        redis_store.write('k', StoreSpecValue.new('x' * 5000))
+        redis_store.flush
+
+        expect(stock_reader(**coder_options).read('k')).to eq(StoreSpecValue.new('x' * 5000))
+      end
+    end
+
+    it 'a Redis store still defaults to MessagePack and Brotli' do
+      redis_store.write('k', { 'a' => 'x' * 5000 })
+      redis_store.flush
+      reader = stock_reader(serializer: :message_pack, compressor: RailsFastCache::BrotliCompressor)
+
+      expect(reader.read('k')).to eq({ 'a' => 'x' * 5000 })
+    end
+  end
+
   describe '#silence?' do
     it 'is true while the underlying cache store is muted' do
       expect(store.mute { store.silence? }).to be true

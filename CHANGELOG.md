@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Changed
+
+- Behavior change: `:memory_store` and `:null_store` no longer get MessagePack, and keep Rails' own coder. Pass `serializer: :message_pack` to keep it.
+
 ## [3.1.0] - 2026-12-18
 
 ### Added

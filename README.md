@@ -24,8 +24,8 @@ That's the whole setup. Every option `config.cache_store` accepts works here, pa
 ## What changes
 
 - **Writes run in the background.** `write` and `fetch` hand the value to a background lane and return. Writes to one key keep the order you made them in, and a busy lane stores everything that queued up in one round trip.
-- **MessagePack instead of Marshal** as the default serializer.
-- **Brotli instead of Zlib** as the default compressor.
+- **MessagePack instead of Marshal** as the default serializer on Redis, file and Memcache stores.
+- **Brotli instead of Zlib** as the default compressor on Redis, file and Memcache stores.
 - **An optional near cache** keeps recent values in the process's own memory, so repeated reads skip the backend entirely.
 
 ## When not to use it
@@ -49,7 +49,7 @@ That's the whole setup. Every option `config.cache_store` accepts works here, pa
 config.cache_store = RailsFastCache.store(:redis_cache_store, url: ENV['REDIS_URL'], expires_in: 1.day)
 ```
 
-Pass `:compressor` or `:serializer` to replace a default. When you pass `:coder`, neither default applies. `:memory_store` gets no compressor by default.
+Pass `:compressor` or `:serializer` to replace a default. When you pass `:coder`, neither default applies. `:memory_store` and `:null_store` keep Rails' own defaults, so a memory store copies values without serializing them.
 
 ## Consistency
 
