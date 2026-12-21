@@ -4,6 +4,7 @@
 require_relative '../lib/rails-fast-cache'
 
 URL = ENV.fetch('REDIS_URL', 'redis://localhost:6379/0')
+MEMCACHE = ENV.fetch('MEMCACHE_SERVERS', 'localhost:11211')
 RUNS = 7
 NAMES = Array.new(1000) { |index| "fragment_#{index}" }
 FRAGMENT = Array.new(320) { |index| %(<li class="card"><a href="/p/#{index}">Product</a></li>) }.join
@@ -31,5 +32,16 @@ store = RailsFastCache.store(:redis_cache_store, url: URL, namespace: 'benchmark
 store.clear
 puts "expire_multi, ms per 1000 keys: #{milliseconds(store) { store.expire_multi(NAMES, race_condition_ttl: 120) }}"
 puts "delete_multi, ms per 1000 keys: #{milliseconds(store) { store.delete_multi(NAMES) }}"
+puts "expire_multi without race_condition_ttl, ms per 1000 keys: #{milliseconds(store) { store.expire_multi(NAMES) }}"
+coder = ActiveSupport::Cache::SerializerWithFallback::Marshal71WithFallback
+fallback = RailsFastCache.store(:redis_cache_store, url: URL, namespace: 'benchmark_expire', coder:)
+fallback_ms = milliseconds(fallback) { fallback.expire_multi(NAMES) }
+puts "expire_multi without race_condition_ttl, custom coder, ms per 1000 keys: #{fallback_ms}"
+fallback.shutdown
+memcache = RailsFastCache.store(:mem_cache_store, MEMCACHE, namespace: 'benchmark_expire')
+memcache_ms = milliseconds(memcache) { memcache.expire_multi(NAMES) }
+puts "expire_multi without race_condition_ttl, Memcache, ms per 1000 keys: #{memcache_ms}"
+memcache.delete_multi(NAMES)
+memcache.shutdown
 store.clear
 store.shutdown

@@ -112,22 +112,24 @@ cursor, count = Rails.cache.expire_matched_page('views/*', { race_condition_ttl:
 - An entry that is already expired is left alone, so expiring it twice does not keep the old value longer.
 - An entry the store cannot decode, like a raw counter or a `raw: true` value, is left alone and not counted, with or without `race_condition_ttl`. `delete` and `delete_matched` remove it. On `:memory_store` and `:file_store` a counter is an ordinary entry, and is expired or deleted like one.
 - The matcher is a glob string. The store's namespace is added to it, and the block gets each key without the namespace.
-- `expire_matched_page` returns the cursor of the next page and the count. Pass `cursor: nil` to start; a `nil` cursor back means the walk is done. The cursor is opaque.
-- On Redis, errors from the Lua script and from `SCAN` raise, as `delete_matched` does. Deleting, and reading and rewriting each entry, go through Rails' failsafe as `delete` does: the store's error handler gets the error and the entry counts as not expired.
+- `expire_matched_page` returns the cursor of the next page and the count. Pass `cursor: nil` to start. A `nil` cursor back means the walk is done. The cursor is opaque.
+- On Redis, errors from the Lua script and from `SCAN` raise, as `delete_matched` does. Deleting, and reading and rewriting each entry, go through Rails' failsafe as `delete` does. The store's error handler gets the error, and the entries of that call count as not expired. On `Redis::Distributed` each node's batch has its own failsafe, so a node that is down does not stop deletes on the others.
 - Expiring waits for the key's queued writes, and `expire_matched` waits for all of them.
 - The calling process drops its near cache copy and its request-local copy. Other processes keep their near cache copy until the near cache `expires_in` passes.
 
 | Backend | By key | By glob |
 |---|---|---|
 | Redis | in place, one Lua script call per 100 keys | yes, with `SCAN` |
+| Redis with a custom `coder:` | marks by reading and rewriting each entry, deletes with one `MGET` and one `UNLINK` per 100 keys | yes, with `SCAN` |
+| `Redis::Distributed` | marks by reading and rewriting each entry, deletes with one `MGET` and one `UNLINK` per node per 100 keys | raises `NotImplementedError` |
 | `:memory_store` | yes | yes, one page |
 | `:null_store` | no-op | no-op |
-| `:file_store`, `:mem_cache_store` | yes | raises `NotImplementedError` |
-| `Redis::Distributed` | yes | raises `NotImplementedError` |
+| `:mem_cache_store` | marks by reading and rewriting each entry, deletes with one `get_multi` per 100 keys, then one delete per entry | raises `NotImplementedError` |
+| `:file_store` | yes | raises `NotImplementedError` |
 
-On Redis the script rewrites the 8 bytes that hold the entry's expiry and never moves the value over the network. The store checks at build time that its coder lays entries out the way the script expects. A custom `coder:`, or a Rails version that changes the layout, falls back to reading and rewriting each entry. The script needs Lua scripting, which some managed Redis offerings turn off; `expire` then raises `Redis::CommandError`.
+On Redis the script rewrites the 8 bytes that hold the entry's expiry and never moves the value over the network. The store checks at build time that its coder lays entries out the way the script expects. A custom `coder:`, or a Rails version that changes the layout, falls back to reading and rewriting each entry. The script needs Lua scripting, which some managed Redis offerings turn off. There `expire` raises `Redis::CommandError`.
 
-On the other stores, and on that fallback, `expire` reads the entry and writes it back. A value another process writes between the two is replaced by the old one, already expired, which costs one extra recompute.
+To mark an entry expired on the other stores, and on that fallback, `expire` reads the entry and writes it back. A value another process writes between the two is replaced by the old one, already expired, which costs one extra recompute.
 
 ### Expiring in the background
 
@@ -257,11 +259,11 @@ config.cache_store = RailsFastCache.store(:redis_cache_store, url: ENV['REDIS_UR
 
 The gain on writes is what the caller stops waiting for. A tight loop of writes fills the lanes, and each lane then stores what queued up in one round trip.
 
-`benchmarks/expire.rb` expires 1000 keys holding the same fragment on Redis on loopback, median of 7 runs: 6.2 ms with the in-place script, 93.6 ms reading and rewriting each entry (the fallback), and 1.2 ms for `delete_multi` of the same keys.
+`benchmarks/expire.rb` expires 1000 keys holding the same fragment on Redis on loopback, median of 7 runs: 6.2 ms with the in-place script, 93.6 ms reading and rewriting each entry (the fallback), and 1.2 ms for `delete_multi` of the same keys. Without `race_condition_ttl` it deletes them in 2.9 ms with the script, 11.5 ms on Redis with a custom `coder:`, and 42.1 ms on Memcache.
 
 `benchmarks/resilience.rb` runs against Redis on loopback, with a 50 ms block. 20 threads that `fetch` one cold key ran the block 20 times in 64 ms without coalescing, and once in 71 ms with it. 20 threads running `fetch_multi` on three cold keys ran it 60 times without coalescing and 3 times with it, both in 168 ms. Coalescing saves the work the block does, not the caller's wait: every thread still waits for one run of the block.
 
-Against a server that accepts connections and never answers, every read took 2008 to 2024 ms without a breaker. With `circuit_breaker: { error_threshold: 3 }`, the first three reads took 2006 to 2011 ms, the next five took under 1 ms, and a read on the open circuit took a median of 4 us over 2000 reads.
+Against a server that accepts connections and never answers, every read took 2008 to 2024 ms without a breaker. With `circuit_breaker: { error_threshold: 3 }`, the first three reads took 2006 to 2011 ms, the next five took under 1 ms, and a read on the open circuit took a median of 4 µs over 2000 reads.
 
 ## Settings
 

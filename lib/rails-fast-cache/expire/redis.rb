@@ -3,8 +3,6 @@
 module RailsFastCache
   module Expire
     module Redis
-      BATCH = 100
-      SCAN_COUNT = 1000
       SIGNATURE = "\x00\x11".b
       EXPIRES_AT_OFFSET = 3
       PROBE_EXPIRES_AT = [12.5].pack('E').freeze
@@ -35,13 +33,6 @@ module RailsFastCache
       LUA
 
       def self.patchable?(store)
-        return false unless store.respond_to?(:redis)
-        return false if store.redis.then { |client| client.respond_to?(:nodes) }
-
-        round_trips?(store)
-      end
-
-      def self.round_trips?(store)
         payload = store.send(:serialize_entry, ActiveSupport::Cache::Entry.new('probe', expires_in: 60, version: 'v')).b
         return false unless payload.start_with?(SIGNATURE)
 
@@ -51,7 +42,6 @@ module RailsFastCache
       rescue StandardError
         false
       end
-      private_class_method :round_trips?
 
       private
 
@@ -67,11 +57,6 @@ module RailsFastCache
             redis.then { |client| client.eval(DELETE_SCRIPT, keys: batch, argv: [SIGNATURE]) }
           end
         end
-      end
-
-      def rails_fast_cache_key_page(pattern, cursor)
-        cursor, keys = redis.then { |client| client.scan(cursor || '0', match: pattern, count: SCAN_COUNT) }
-        [cursor == '0' ? nil : cursor, keys]
       end
     end
   end

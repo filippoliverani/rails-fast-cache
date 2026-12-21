@@ -10,8 +10,12 @@ require_relative 'rails-fast-cache/circuit_breaker'
 require_relative 'rails-fast-cache/coalesce'
 require_relative 'rails-fast-cache/expire'
 require_relative 'rails-fast-cache/expire/memory'
+require_relative 'rails-fast-cache/expire/mem_cache'
 require_relative 'rails-fast-cache/expire/null'
 require_relative 'rails-fast-cache/expire/redis'
+require_relative 'rails-fast-cache/expire/redis_fallback'
+require_relative 'rails-fast-cache/expire/redis_distributed'
+require_relative 'rails-fast-cache/expire/redis_scan'
 require_relative 'rails-fast-cache/fetch_multi'
 require_relative 'rails-fast-cache/jitter'
 require_relative 'rails-fast-cache/lanes'
@@ -45,15 +49,25 @@ module RailsFastCache
 
   def self.extend_expire(store, name)
     store.extend(Expire)
-    store.extend(Expire::Redis) if Expire::Redis.patchable?(store)
+    extend_expire_redis(store) if store.respond_to?(:redis)
     store.extend(Expire::Memory) if name == :memory_store
+    store.extend(Expire::MemCache) if name == :mem_cache_store
     store.extend(Expire::Null) if name == :null_store
   end
 
+  def self.extend_expire_redis(store)
+    return store.extend(Expire::RedisDistributed) unless single_node_redis?(store)
+
+    store.extend(Expire::RedisScan)
+    store.extend(Expire::Redis.patchable?(store) ? Expire::Redis : Expire::RedisFallback)
+  end
+
+  def self.single_node_redis?(store)
+    store.respond_to?(:redis) && !store.redis.then { |client| client.respond_to?(:nodes) }
+  end
+
   def self.extend_circuit_breaker(store, options)
-    unless CircuitBreaker::Redis.supports?(store)
-      raise ArgumentError, 'circuit_breaker needs a single-node :redis_cache_store'
-    end
+    raise ArgumentError, 'circuit_breaker needs a single-node :redis_cache_store' unless single_node_redis?(store)
 
     store.extend(CircuitBreaker::Redis).rails_fast_cache_breaker = CircuitBreaker.new(**options)
   end
@@ -70,5 +84,6 @@ module RailsFastCache
     store.extend(Versioned)
     store.extend(NearCache).rails_fast_cache_near = NearCache::Memory.new(**own[:near_cache]) if own[:near_cache]
   end
-  private_class_method :store_options, :extend_expire, :extend_circuit_breaker, :extend_async_writes, :extend_reads
+  private_class_method :store_options, :extend_expire, :extend_expire_redis, :single_node_redis?,
+                       :extend_circuit_breaker, :extend_async_writes, :extend_reads
 end

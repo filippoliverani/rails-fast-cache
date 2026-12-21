@@ -6,7 +6,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Added
 
-- `RailsFastCache::ExpireJob` calls the private `after_page(step, scanned)` after each page, with the number of keys the page scanned. It does nothing by default; subclasses override it to pace the walk or checkpoint.
+- `RailsFastCache::ExpireJob` calls the private `after_page(step, scanned)` after each page, with the number of keys the page scanned. It does nothing by default, and a subclass overrides it to pace the walk or to checkpoint.
 - `write(name, value, sync: true)` stores the value on the calling thread, after the key's queued writes, and returns `true` or `false`. `fetch(name, sync: true) { ... }` stores a miss the same way. `write_multi` and `fetch_multi` do not apply `sync:`.
 
 ### Changed
@@ -16,9 +16,11 @@ All notable changes to this project are documented in this file. The format foll
 - `bump_version` writes a new version key on the calling thread instead of deleting it, and returns `true` when the new version reached the backend and `false` when it did not. It returned `nil`.
 - Behavior change: on a store that keeps nothing, like `:null_store`, `fetch_versioned` runs its block once per process instead of once per `revalidate_after`, and again after the process's own `bump_version`. A `bump_version` in another process is not seen there.
 - Behavior change: `expire`, `expire_multi` and `expire_matched` leave an entry the store cannot decode, like a raw counter or a `raw: true` value, and do not count it. This holds when they mark entries expired (`race_condition_ttl` of one second or more) and when they delete them (no `race_condition_ttl`, or under one second). `delete` and `delete_matched` still remove it.
+- Deleting without `race_condition_ttl` reads the keys in batches instead of one at a time: one `MGET` and one `UNLINK` per 100 keys on Redis with a custom `coder:`, one of each per node per 100 keys on `Redis::Distributed`, and one `get_multi` per 100 keys on Memcache. On `Redis::Distributed` a node that is down does not stop deletes on the others.
 
 ### Fixed
 
+- `expire_matched` and `expire_matched_page` on a single-node Redis store with a custom `coder:` walk keys with `SCAN` instead of raising `NotImplementedError`.
 - `expire_matched` and `expire_matched_page` on `:null_store` return `0` and `[nil, 0]` instead of raising `NotImplementedError`.
 - `fetch_versioned` counts `revalidate_after` from the read of the version key, not from the end of the block, so a slow block no longer postpones the next check.
 

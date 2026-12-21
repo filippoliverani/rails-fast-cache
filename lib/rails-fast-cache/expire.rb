@@ -2,6 +2,8 @@
 
 module RailsFastCache
   module Expire
+    BATCH = 100
+
     def expire(name, options = nil)
       options = merged_options(options)
       rails_fast_cache_expire_entries([normalize_key(name, options)], options) == 1
@@ -49,7 +51,11 @@ module RailsFastCache
     end
 
     def rails_fast_cache_delete(keys, options)
-      keys.count { |key| read_entry(key, **options) && delete_entry(key, **options) }
+      keys.each_slice(BATCH).sum { |batch| delete_multi_entries(rails_fast_cache_decodable(batch, options), **options) }
+    end
+
+    def rails_fast_cache_decodable(keys, options)
+      keys.select { |key| read_entry(key, **options) }
     end
 
     def rails_fast_cache_expire_entry(key, ttl, options)

@@ -5,10 +5,6 @@ module RailsFastCache
     module Redis
       attr_accessor :rails_fast_cache_breaker
 
-      def self.supports?(store)
-        store.respond_to?(:failsafe, true) && !store.redis.then { |client| client.respond_to?(:nodes) }
-      end
-
       private
 
       def failsafe(method, returning: nil, &block)

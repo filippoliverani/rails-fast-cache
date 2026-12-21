@@ -453,6 +453,35 @@ describe RailsFastCache::Expire do
         expect(store.expire_multi(%w[k other missing], race_condition_ttl: 10)).to eq(2)
       end
     end
+
+    describe '#expire_multi without race_condition_ttl' do
+      let(:commands) { [] }
+      let(:store) { recording_redis_store(commands, namespace: 'expire', coder: Marshal) }
+
+      it 'reads the keys in one call and deletes them in another' do
+        store.write('other', 'old')
+        store.flush
+        commands.clear
+        store.expire_multi(%w[k other missing])
+
+        expect(commands).to eq(%w[mget unlink])
+      end
+    end
+
+    describe '#expire_matched' do
+      before do
+        store.write_multi('views/a' => 'old', 'views/b' => 'old', 'other/c' => 'old')
+        store.flush
+      end
+
+      it 'returns the number of matching entries deleted' do
+        expect(store.expire_matched('views*')).to eq(2)
+      end
+
+      it 'returns the number of matching entries expired with race_condition_ttl' do
+        expect(store.expire_matched('views*', race_condition_ttl: 10)).to eq(2)
+      end
+    end
   end
 
   context 'with a RedisCacheStore and a coder that reads an undecodable value as nil' do
@@ -474,6 +503,23 @@ describe RailsFastCache::Expire do
         expect(store.read('counter', raw: true)).to eq('1')
       end
     end
+
+    describe '#expire_multi' do
+      before do
+        store.write('k', 'old')
+        store.flush
+      end
+
+      it 'does not count an entry it cannot decode among entries' do
+        expect(store.expire_multi(%w[k counter])).to eq(1)
+      end
+
+      it 'leaves an entry it cannot decode among entries' do
+        store.expire_multi(%w[k counter])
+
+        expect(store.read('counter', raw: true)).to eq('1')
+      end
+    end
   end
 
   context 'with an unreachable RedisCacheStore' do
@@ -481,6 +527,53 @@ describe RailsFastCache::Expire do
 
     it 'returns false from expire without race_condition_ttl' do
       expect(store.expire('k')).to be(false)
+    end
+  end
+
+  context 'with an unreachable RedisCacheStore and a custom coder' do
+    let(:store) { unreachable_redis_store(namespace: 'expire', coder: Marshal) }
+
+    it 'returns 0 from expire_multi without race_condition_ttl' do
+      expect(store.expire_multi(%w[a b])).to eq(0)
+    end
+  end
+
+  context 'with a Redis::Distributed store' do
+    let(:names) { Array.new(20) { |index| "node/#{index}" } }
+    let(:store) do
+      RailsFastCache.store(:redis_cache_store, namespace: 'expire',
+                                               url: %w[redis://localhost:6379/0 redis://127.0.0.1:6379/1])
+    end
+
+    it 'deletes entries on every node without race_condition_ttl' do
+      store.write_multi(names.index_with('old'))
+      store.flush
+
+      expect(store.expire_multi(names)).to eq(20)
+    end
+
+    it 'raises NotImplementedError from expire_matched' do
+      expect { store.expire_matched('node/*') }.to raise_error(NotImplementedError)
+    end
+  end
+
+  context 'with a Redis::Distributed store with one node down' do
+    let(:names) { Array.new(20) { |index| "node/#{index}" } }
+    let(:store) do
+      RailsFastCache.store(:redis_cache_store, namespace: 'expire', error_handler: ->(**) {},
+                                               url: %w[redis://localhost:6379/0 redis://127.0.0.1:1])
+    end
+
+    before { names.each { |name| store.write(name, 'old', sync: true) } }
+
+    it 'counts the entries it deletes on the reachable node' do
+      expect(store.expire_multi(names)).to eq(6)
+    end
+
+    it 'deletes the entries on the reachable node' do
+      store.expire_multi(names)
+
+      expect(names.filter_map { |name| store.read(name) }).to be_empty
     end
   end
 

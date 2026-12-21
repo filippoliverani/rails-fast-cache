@@ -19,6 +19,9 @@ jobs:
       redis:
         image: redis:alpine
         ports: ["6379:6379"]
+      memcached:
+        image: memcached:alpine
+        ports: ["11211:11211"]
     strategy:
       fail-fast: false
       matrix:
