@@ -3,6 +3,7 @@
 require 'active_support'
 require 'active_support/core_ext'
 
+require_relative 'rails-fast-cache/async_writes/landing'
 require_relative 'rails-fast-cache/async_writes'
 require_relative 'rails-fast-cache/brotli_compressor'
 require_relative 'rails-fast-cache/circuit_breaker'
