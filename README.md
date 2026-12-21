@@ -201,6 +201,7 @@ Rails.cache.bump_version('i18n/translations')
 - The process keeps a deep-frozen copy: changing it raises `FrozenError`. The object the block returns stays as it was.
 - `bump_version` makes every process load a new value at its next revalidation. It writes a new version key on the calling thread and returns `true` when the new version reached the backend, `false` when it did not.
 - The other options go to `fetch` for the value key. `namespace:` applies to the version key and the copy too, so pass the same one to `bump_version`.
+- On a store that keeps nothing, like `:null_store`, each process loads the value once and loads it again after its own `bump_version`. A `bump_version` in another process is not seen.
 - With the near cache on, the version key is answered from memory too, so a bump can take `revalidate_after` plus the near cache `expires_in` to reach other processes.
 
 ## Coalesced misses

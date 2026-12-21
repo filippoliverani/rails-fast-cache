@@ -44,9 +44,8 @@ module RailsFastCache
     def rails_fast_cache_version(name, scope) = read([name, 'version'], scope) || rails_fast_cache_publish(name, scope)
 
     def rails_fast_cache_publish(name, scope)
-      version = SecureRandom.hex(8)
-      written = write([name, 'version'], version, **scope, unless_exist: true, expires_in: nil)
-      written ? version : read([name, 'version'], scope)
+      write([name, 'version'], SecureRandom.hex(8), **scope, unless_exist: true, expires_in: nil)
+      read([name, 'version'], scope)
     end
 
     def rails_fast_cache_load(name, version, options, &)

@@ -96,6 +96,35 @@ describe RailsFastCache::Versioned do
     end
   end
 
+  describe '#fetch_versioned on a store that keeps no version pointer' do
+    let(:store) { RailsFastCache.store(:null_store) }
+
+    it 'runs the block once across revalidations' do
+      2.times { fetch_config.then { travel 6.seconds } }
+
+      expect(computed).to eq(['old'])
+    end
+
+    it 'runs the block again after bump_version' do
+      fetch_config
+      store.bump_version('config')
+      fetch_config(store, 'new')
+
+      expect(computed).to eq(%w[old new])
+    end
+  end
+
+  describe '#fetch_versioned once the version pointer is gone' do
+    it 'loads a new value at the next revalidation' do
+      fetch_config
+      store.clear(namespace: 'versioned')
+      travel 6.seconds
+      fetch_config(store, 'new')
+
+      expect(computed).to eq(%w[old new])
+    end
+  end
+
   describe '#bump_version' do
     before do
       fetch_config
