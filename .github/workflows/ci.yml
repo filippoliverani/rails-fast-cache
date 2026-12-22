@@ -40,6 +40,32 @@ jobs:
       - name: Run tests
         run: bundle exec rspec spec
 
+  older-redis:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    services:
+      redis:
+        image: ${{ matrix.redis-image }}
+        ports: ["6379:6379"]
+    strategy:
+      fail-fast: false
+      matrix:
+        redis-image: ['redis:7-alpine', 'redis:6.2-alpine']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        with:
+          ruby-version: '4.0'
+          bundler: latest
+      - name: Install dependencies
+        run: bundle install
+      - name: Run the expire specs
+        run: bundle exec rspec spec/rails-fast-cache/expire_spec.rb
+
   lint:
     runs-on: ubuntu-latest
     permissions:
