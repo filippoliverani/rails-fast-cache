@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [4.1.0] - 2026-12-22
+
 ### Added
 
 - `RailsFastCache.store(..., async_writes: false)` runs `write`, `write_multi` and `delete` on the calling thread, returns what Rails returns and starts no lane thread. `near_cache`, `coalesce`, `circuit_breaker`, `expires_in_jitter` and the MessagePack and Brotli defaults are not affected.
@@ -135,7 +137,8 @@ No code changes from 2.0.0. Tagged but never published to RubyGems.
 - Brotli is the default compressor instead of Zlib.
 - MessagePack is the default serializer instead of Marshal.
 
-[Unreleased]: https://github.com/filippoliverani/rails-fast-cache/compare/v4.0.0...HEAD
+[Unreleased]: https://github.com/filippoliverani/rails-fast-cache/compare/v4.1.0...HEAD
+[4.1.0]: https://github.com/filippoliverani/rails-fast-cache/compare/v4.0.0...v4.1.0
 [4.0.0]: https://github.com/filippoliverani/rails-fast-cache/compare/v3.1.0...v4.0.0
 [3.1.0]: https://github.com/filippoliverani/rails-fast-cache/compare/v3.0.0...v3.1.0
 [3.0.0]: https://github.com/filippoliverani/rails-fast-cache/compare/v2.0.2...v3.0.0
