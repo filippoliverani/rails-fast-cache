@@ -65,7 +65,9 @@ module RailsFastCache
     end
 
     def write_multi(hash, options = nil)
-      super.tap { hash.each { |name, value| rails_fast_cache_keep_near(name, value, options) } }
+      super.tap do |written|
+        hash.each { |name, value| rails_fast_cache_keep_near(name, value, options) } if written
+      end
     end
 
     def delete(name, options = nil)

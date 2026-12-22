@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Fixed
+
+- On Redis, `write_multi` on a store with `near_cache:` no longer keeps its values in this process when Redis did not store them. It kept them when the batch was larger than the lane queues, so this process read values no other process could see.
+
 ## [4.0.0] - 2026-12-21
 
 ### Added

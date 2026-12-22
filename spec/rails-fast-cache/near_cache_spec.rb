@@ -249,6 +249,21 @@ describe RailsFastCache::NearCache do
 
       expect([store.read('a'), store.read('b')]).to eq([big, big])
     end
+
+    context 'with an unreachable backend and more keys than the lanes hold' do
+      let(:store) { unreachable_redis_store(near_cache: { expires_in: 60 }) }
+
+      before do
+        land = store.method(:rails_fast_cache_land)
+        store.rails_fast_cache_lanes = RailsFastCache::Lanes.new(count: 1, max_queue: 1, handler: land)
+      end
+
+      it 'does not keep the values of a failed write' do
+        store.write_multi('a' => 1, 'b' => 2)
+
+        expect([store.read('a'), store.read('b')]).to eq([nil, nil])
+      end
+    end
   end
 
   describe '#delete' do
