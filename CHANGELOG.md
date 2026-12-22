@@ -7,6 +7,7 @@ All notable changes to this project are documented in this file. The format foll
 ### Added
 
 - `RailsFastCache.store(..., async_writes: false)` runs `write`, `write_multi` and `delete` on the calling thread, returns what Rails returns and starts no lane thread. `near_cache`, `coalesce`, `circuit_breaker`, `expires_in_jitter` and the MessagePack and Brotli defaults are not affected.
+- `RailsFastCache::ExpireJob` names its steps with the private `step_prefix`, `'expire'` by default. A subclass overrides it to resume a walk serialized by a job with other step names.
 
 ### Fixed
 

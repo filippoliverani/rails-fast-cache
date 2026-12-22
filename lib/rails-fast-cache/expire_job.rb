@@ -8,7 +8,7 @@ module RailsFastCache
 
     def perform(*matchers, **options)
       matchers.each_with_index do |matcher, index|
-        step(:"expire_#{index}") { |step| expire_pages(matcher, options, step) }
+        step(:"#{step_prefix}_#{index}") { |step| expire_pages(matcher, options, step) }
       end
     end
 
@@ -25,6 +25,8 @@ module RailsFastCache
     end
 
     def after_page(_step, _scanned) = nil
+
+    def step_prefix = 'expire'
 
     def cache_store = Rails.cache
   end

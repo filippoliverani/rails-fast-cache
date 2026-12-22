@@ -179,6 +179,16 @@ end
 
 The job counts `scanned` with a block it passes to `expire_matched_page`, so a `cache_store` that forwards `expire_matched_page` must pass on the block it is given.
 
+The job names its steps `expire_0`, `expire_1` and so on, one per glob. If it replaces a job of yours that used other step names, a walk the old job serialized raises `ActiveJob::Continuation::InvalidStepError` when it resumes. Override the private `step_prefix` with the old name, and the walk resumes at its cursor:
+
+```ruby
+class ReexpireJob < RailsFastCache::ExpireJob
+  private def step_prefix = 'reexpire'
+end
+```
+
+The serialized cursor must be one `expire_matched_page` accepts, which on Redis is a `SCAN` cursor.
+
 ## TTL jitter
 
 Keys written together with the same `expires_in` expire together and are recomputed together. `expires_in_jitter:` spreads them out:

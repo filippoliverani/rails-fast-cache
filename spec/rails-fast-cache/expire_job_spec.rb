@@ -25,6 +25,26 @@ describe RailsFastCache::ExpireJob do
 
   def execute_next = ActiveJob::Base.execute(adapter.enqueued_jobs.shift)
 
+  def recording(store, cursors)
+    Object.new.tap do |recorder|
+      recorder.define_singleton_method(:expire_matched_page) do |*args, **options, &block|
+        cursors << options[:cursor]
+        store.expire_matched_page(*args, **options, &block)
+      end
+    end
+  end
+
+  def prefixed_class(cache)
+    stub_const('ExpireJobWithPrefix', Class.new(described_class) do
+      define_method(:cache_store) { cache }
+      define_method(:step_prefix) { 'reexpire' }
+    end)
+  end
+
+  def interrupted_at(job, step, cursor)
+    job.serialize.merge('continuation' => { 'completed' => [], 'current' => [step, cursor] })
+  end
+
   describe '#perform' do
     it 'expires every key matching the glob' do
       job_class.perform_later('views*', race_condition_ttl: 10)
@@ -134,6 +154,17 @@ describe RailsFastCache::ExpireJob do
 
         expect(adapter.enqueued_jobs.first.dig('continuation', 'current')).to match(['expire_0', be_present])
       end
+    end
+  end
+
+  describe '#step_prefix' do
+    it 'resumes a walk serialized under the step name it returns' do
+      cursors = []
+      cursor = store.redis.then { |client| client.scan('0', match: 'expire_job:views*', count: 1000) }.first
+      job = prefixed_class(recording(store, cursors)).new('views*', race_condition_ttl: 120)
+      ActiveJob::Base.execute(interrupted_at(job, 'reexpire_0', cursor))
+
+      expect(cursors.first).to eq(cursor)
     end
   end
 
