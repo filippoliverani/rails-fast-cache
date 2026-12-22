@@ -9,6 +9,13 @@ All notable changes to this project are documented in this file. The format foll
 - `RailsFastCache.store(..., async_writes: false)` runs `write`, `write_multi` and `delete` on the calling thread, returns what Rails returns and starts no lane thread. `near_cache`, `coalesce`, `circuit_breaker`, `expires_in_jitter` and the MessagePack and Brotli defaults are not affected.
 - `RailsFastCache::ExpireJob` names its steps with the private `step_prefix`, `'expire'` by default. A subclass overrides it to resume a walk serialized by a job with other step names.
 
+### Changed
+
+- `expire`, `expire_multi` and `expire_matched` with `race_condition_ttl` send Redis 8.4 or later about 1,030 commands per 1,000 live entries, down from 4,010. Redis 7.0 to 8.3, and servers that reject `MSETEX`, get about 2,020. Redis before 7.0 gets up to 3,020. An entry that is already expired costs no command of its own.
+- Behavior change: marking large values expired takes Redis longer, because the script now reads the whole value and, on Redis 8.4 or later, writes it back. Per 1,000 keys on Redis 8.12, `benchmarks/expire.rb` went from 5.2 to 38.4 ms with 10 KB values, and from 5.9 to 9.1 ms with values under 100 bytes.
+- Behavior change: on Redis 8.4 or later, marking an entry expired sends its whole value to the replicas and the append-only file, because `MSETEX` replaces the value. A 10 KB value adds about 10 KB to the file. Other servers still patch 8 bytes with `SETRANGE`, which adds about 120 bytes whatever the value size.
+- Behavior change: `expire`, `expire_multi` and `expire_matched` with `race_condition_ttl` skip a key that holds another Redis type, like a list, and do not count it. They raised `Redis::WrongTypeError`.
+
 ### Fixed
 
 - On Redis, `write_multi` on a store with `near_cache:` no longer keeps its values in this process when Redis did not store them. It kept them when the batch was larger than the lane queues, so this process read values no other process could see.

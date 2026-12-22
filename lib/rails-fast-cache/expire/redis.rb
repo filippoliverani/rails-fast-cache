@@ -7,22 +7,41 @@ module RailsFastCache
       EXPIRES_AT_OFFSET = 3
       PROBE_EXPIRES_AT = [12.5].pack('E').freeze
       SCRIPT = <<~LUA
-        local expired = 0
         local now = tonumber(ARGV[1])
         local ttl = tonumber(ARGV[3])
-        for _, key in ipairs(KEYS) do
-          local head = redis.call('GETRANGE', key, 0, 10)
-          if #head == 11 and string.sub(head, 1, 2) == ARGV[4] then
-            local expires_at = struct.unpack('<d', string.sub(head, 4, 11))
+        local version = tonumber(ARGV[5]) or redis.REDIS_VERSION_NUM or 0
+        local values = redis.call('MGET', unpack(KEYS))
+        local live, seen, writes = {}, {}, {}
+        for index, key in ipairs(KEYS) do
+          local value = values[index]
+          if not seen[key] and value and #value >= 11 and string.sub(value, 1, 2) == ARGV[4] then
+            local expires_at = struct.unpack('<d', string.sub(value, 4, 11))
             if expires_at < 0 or expires_at > now then
-              redis.call('SETRANGE', key, 3, ARGV[2])
-              local left = redis.call('PTTL', key)
-              if left < 0 or left > ttl then redis.call('PEXPIRE', key, ttl) end
-              expired = expired + 1
+              seen[key] = true
+              live[#live + 1] = key
+              if version >= 0x080400 then
+                writes[#writes + 1] = key
+                writes[#writes + 1] = string.sub(value, 1, 3) .. ARGV[2] .. string.sub(value, 12)
+              end
             end
           end
         end
-        return expired
+        local rewritten = false
+        if #writes > 0 then
+          writes[#writes + 1] = 'KEEPTTL'
+          local reply = redis.pcall('MSETEX', #live, unpack(writes))
+          rewritten = type(reply) ~= 'table' or not reply.err
+        end
+        for _, key in ipairs(live) do
+          if not rewritten then redis.call('SETRANGE', key, 3, ARGV[2]) end
+          if version >= 0x070000 then
+            redis.call('PEXPIRE', key, ttl, 'LT')
+          else
+            local left = redis.call('PTTL', key)
+            if left < 0 or left > ttl then redis.call('PEXPIRE', key, ttl) end
+          end
+        end
+        return #live
       LUA
       DELETE_SCRIPT = <<~LUA
         local deleted = 0

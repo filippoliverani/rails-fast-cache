@@ -127,7 +127,7 @@ cursor, count = Rails.cache.expire_matched_page('views/*', { race_condition_ttl:
 
 | Backend | By key | By glob |
 |---|---|---|
-| Redis | in place, one Lua script call per 100 keys | yes, with `SCAN` |
+| Redis | inside Redis, one Lua script call per 100 keys | yes, with `SCAN` |
 | Redis with a custom `coder:` | marks by reading and rewriting each entry, deletes with one `MGET` and one `UNLINK` per 100 keys | yes, with `SCAN` |
 | `Redis::Distributed` | marks by reading and rewriting each entry, deletes with one `MGET` and one `UNLINK` per node per 100 keys | raises `NotImplementedError` |
 | `:memory_store` | yes | yes, one page |
@@ -135,7 +135,22 @@ cursor, count = Rails.cache.expire_matched_page('views/*', { race_condition_ttl:
 | `:mem_cache_store` | marks by reading and rewriting each entry, deletes with one `get_multi` per 100 keys, then one delete per entry | raises `NotImplementedError` |
 | `:file_store` | yes | raises `NotImplementedError` |
 
-On Redis the script rewrites the 8 bytes that hold the entry's expiry and never moves the value over the network. The store checks at build time that its coder lays entries out the way the script expects. A custom `coder:`, or a Rails version that changes the layout, falls back to reading and rewriting each entry. The script needs Lua scripting, which some managed Redis offerings turn off. There `expire` raises `Redis::CommandError`.
+On Redis a Lua script changes the 8 bytes that hold the entry's expiry, and the value never moves between your app and Redis. The script reads each batch of 100 keys with one `MGET`, and what it does next depends on the server:
+
+| Server | Writes the new expiry with | Caps the TTL with | Commands per 1,000 live entries |
+|---|---|---|---|
+| Redis 8.4 or later | one `MSETEX` per batch | one `PEXPIRE` per entry | 1,030 |
+| Redis 7.0 to 8.3, or a server that rejects `MSETEX`, such as Valkey | one `SETRANGE` per entry | one `PEXPIRE` per entry | 2,020 |
+| Redis before 7.0 | one `SETRANGE` per entry | one `PTTL` per entry, and a `PEXPIRE` when the TTL is too long | up to 3,020 |
+
+An entry that is already expired costs no command of its own. With `race_condition_ttl`, a key that holds another Redis type, like a list, is skipped and not counted.
+
+Fewer commands cost more work per value, so check this if you cache large ones:
+
+- **Server time grows with value size.** The script reads every value, and on Redis 8.4 or later writes it back. Marking 1,000 entries of 10 KB takes 38.4 ms, against 9.1 ms for entries under 100 bytes (see [Benchmark](#benchmark)).
+- **Replicas and the append-only file get the whole value on Redis 8.4 or later.** A 10 KB value adds about 10 KB to the file with `MSETEX`. `SETRANGE` adds about 120 bytes whatever the size.
+
+The store checks at build time that its coder lays entries out the way the script expects. A custom `coder:`, or a Rails version that changes the layout, falls back to reading and rewriting each entry. The script needs Lua scripting, which some managed Redis offerings turn off. There `expire` raises `Redis::CommandError`.
 
 To mark an entry expired on the other stores, and on that fallback, `expire` reads the entry and writes it back. A value another process writes between the two is replaced by the old one, already expired, which costs one extra recompute.
 
@@ -277,7 +292,7 @@ config.cache_store = RailsFastCache.store(:redis_cache_store, url: ENV['REDIS_UR
 
 The gain on writes is what the caller stops waiting for. A tight loop of writes fills the lanes, and each lane then stores what queued up in one round trip.
 
-`benchmarks/expire.rb` expires 1000 keys holding the same fragment on Redis on loopback, median of 7 runs: 6.2 ms with the in-place script, 93.6 ms reading and rewriting each entry (the fallback), and 1.2 ms for `delete_multi` of the same keys. Without `race_condition_ttl` it deletes them in 2.9 ms with the script, 11.5 ms on Redis with a custom `coder:`, and 42.1 ms on Memcache.
+`benchmarks/expire.rb` expires 1000 keys holding the same fragment on Redis on loopback, median of 7 runs: 9.1 ms with the script on Redis 8.12, 93.6 ms reading and rewriting each entry (the fallback), and 1.2 ms for `delete_multi` of the same keys. The fragment compresses to under 100 bytes. With values that take 10 KB each once stored, the script takes 38.4 ms. Without `race_condition_ttl` it deletes them in 2.9 ms with the script, 11.5 ms on Redis with a custom `coder:`, and 42.1 ms on Memcache.
 
 `benchmarks/resilience.rb` runs against Redis on loopback, with a 50 ms block. 20 threads that `fetch` one cold key ran the block 20 times in 64 ms without coalescing, and once in 71 ms with it. 20 threads running `fetch_multi` on three cold keys ran it 60 times without coalescing and 3 times with it, both in 168 ms. Coalescing saves the work the block does, not the caller's wait: every thread still waits for one run of the block.
 
