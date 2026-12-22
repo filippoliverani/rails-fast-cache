@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+
+- `RailsFastCache.store(..., async_writes: false)` runs `write`, `write_multi` and `delete` on the calling thread, returns what Rails returns and starts no lane thread. `near_cache`, `coalesce`, `circuit_breaker`, `expires_in_jitter` and the MessagePack and Brotli defaults are not affected.
+
 ### Fixed
 
 - On Redis, `write_multi` on a store with `near_cache:` no longer keeps its values in this process when Redis did not store them. It kept them when the batch was larger than the lane queues, so this process read values no other process could see.

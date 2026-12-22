@@ -8,6 +8,7 @@ module RailsFastCache
     Write = Data.define(:payload, :options)
 
     attr_accessor :rails_fast_cache_lanes, :rails_fast_cache_jitter
+    attr_writer :rails_fast_cache_async
 
     def write(name, value, options = nil)
       merged = rails_fast_cache_merged_options(options)

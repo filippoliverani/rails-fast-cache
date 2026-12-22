@@ -23,14 +23,14 @@ That's the whole setup. Every option `config.cache_store` accepts works here, pa
 
 ## What changes
 
-- **Writes run in the background.** `write` and `fetch` hand the value to a background lane and return. Writes to one key keep the order you made them in, and a busy lane stores everything that queued up in one round trip. `:null_store` and `:memory_store` write on the calling thread.
+- **Writes run in the background.** `write` and `fetch` hand the value to a background lane and return. Writes to one key keep the order you made them in, and a busy lane stores everything that queued up in one round trip. `:null_store` and `:memory_store` write on the calling thread, and so does any store built with [`async_writes: false`](#configuration).
 - **MessagePack instead of Marshal** as the default serializer on Redis, file and Memcache stores.
 - **Brotli instead of Zlib** as the default compressor on Redis, file and Memcache stores.
 - **An optional near cache** keeps recent values in the process's own memory, so repeated reads skip the backend entirely.
 
 ## When not to use it
 
-- Another process must see a value the moment `write` returns. Background writes leave a short gap, described in [Consistency](#consistency).
+- Another process must see every value the moment `write` returns. Background writes leave a short gap, described in [Consistency](#consistency). `async_writes: false` removes it, and the caller waits for the backend again. When only some writes need it, pass `sync: true` to those.
 - You cache custom classes and can't register MessagePack serializers for them. Pass `serializer: :marshal_7_1` to keep Marshal, or skip the gem.
 - You need every intermediate value of a key to reach the backend. A key written several times while its lane is busy is stored once, with the last value.
 
@@ -51,9 +51,17 @@ config.cache_store = RailsFastCache.store(:redis_cache_store, url: ENV['REDIS_UR
 
 Pass `:compressor` or `:serializer` to replace a default. When you pass `:coder`, neither default applies. `:memory_store` and `:null_store` keep Rails' own defaults, so a memory store copies values without serializing them.
 
+To keep writes on the calling thread, pass `async_writes: false`:
+
+```ruby
+config.cache_store = RailsFastCache.store(:redis_cache_store, url: ENV['REDIS_URL'], async_writes: false)
+```
+
+`write`, `write_multi` and `delete` then run on the calling thread and return what Rails returns, no lane thread starts, and `flush` returns `true`. `expire`, `expire_matched`, `bump_version` and `fetch_versioned` still work. The option turns off background writes only: `near_cache`, `coalesce`, `circuit_breaker` and `expires_in_jitter` each have their own setting, and the MessagePack and Brotli defaults still apply.
+
 ## Consistency
 
-`write` and `fetch` return before the value is stored. A read of the same key right after can return the previous value or a miss.
+Unless the store has `async_writes: false`, `write` and `fetch` return before the value is stored. A read of the same key right after can return the previous value or a miss.
 
 Inside a Rails request on Redis, Memcache and memory stores, Rails' local cache middleware closes that gap: a read after a write in the same request returns the new value. The gap stays for other threads, other processes, jobs and scripts that run outside the middleware, and for `:file_store`.
 
@@ -283,7 +291,7 @@ Each store flushes its queued writes when the process exits, for up to `RAILS_FA
 
 ## Instrumentation
 
-`cache_write.active_support` and `cache_write_multi.active_support` fire on the calling thread. Their duration does not include the backend write, except for a synchronous `write_multi` and a `write` with `sync: true`.
+`cache_write.active_support` and `cache_write_multi.active_support` fire on the calling thread. Their duration does not include the backend write, except for a synchronous `write_multi`, a `write` with `sync: true`, and every write on a store that writes on the calling thread.
 
 ## Upgrading from 3.x
 

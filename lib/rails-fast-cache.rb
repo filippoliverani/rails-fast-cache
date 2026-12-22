@@ -26,14 +26,14 @@ module RailsFastCache
   autoload :ExpireJob, 'rails-fast-cache/expire_job'
 
   OWN_CODER = %i[memory_store null_store].freeze
-  OPTIONS = { near_cache: nil, expires_in_jitter: 0, coalesce: true, circuit_breaker: nil }.freeze
+  OPTIONS = { near_cache: nil, expires_in_jitter: 0, coalesce: true, circuit_breaker: nil, async_writes: true }.freeze
 
   def self.store(name, *parameters, **options)
     own = OPTIONS.merge(options.extract!(*OPTIONS.keys))
     store = ActiveSupport::Cache.lookup_store(name, *parameters, **store_options(name, options))
     extend_expire(store, name)
     extend_circuit_breaker(store, own[:circuit_breaker]) if own[:circuit_breaker]
-    extend_async_writes(store, own[:expires_in_jitter])
+    extend_async_writes(store, own)
     extend_reads(store, own)
     at_exit { store.rails_fast_cache_flush_at_exit }
     store
@@ -72,10 +72,11 @@ module RailsFastCache
     store.extend(CircuitBreaker::Redis).rails_fast_cache_breaker = CircuitBreaker.new(**options)
   end
 
-  def self.extend_async_writes(store, expires_in_jitter)
+  def self.extend_async_writes(store, own)
     store.extend(AsyncWrites)
     store.rails_fast_cache_lanes = Lanes.from_env(handler: store.method(:rails_fast_cache_land))
-    store.rails_fast_cache_jitter = Jitter.new(expires_in_jitter)
+    store.rails_fast_cache_jitter = Jitter.new(own[:expires_in_jitter])
+    store.rails_fast_cache_async = false unless own[:async_writes]
   end
 
   def self.extend_reads(store, own)

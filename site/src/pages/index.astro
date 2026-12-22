@@ -131,7 +131,7 @@ const sentences = (...facts) => facts.map((fact) => `${html(fact)}.`).join(" ");
         <div class="wrap prose">
           <h2>When not to use it</h2>
           <ul>
-            <li>Another process must see a value the moment <code>write</code> returns. Background writes leave a short gap.</li>
+            <li>Another process must see every value the moment <code>write</code> returns. Background writes leave a short gap. <code>async_writes: false</code> removes it, and the caller waits for the backend again.</li>
             <li>You cache custom classes and can't register MessagePack serializers for them.</li>
             <li>You need every intermediate value of a key to reach the backend. A key written several times while its lane is busy is stored once, with the last value.</li>
           </ul>
