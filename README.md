@@ -3,6 +3,8 @@
 [![Ruby CI](https://github.com/filippoliverani/rails-fast-cache/actions/workflows/ci.yml/badge.svg)](https://github.com/filippoliverani/rails-fast-cache/actions/workflows/ci.yml)
 [![Gem Version](https://badge.fury.io/rb/rails-fast-cache.svg)](https://rubygems.org/gems/rails-fast-cache)
 
+[rails-fast-cache.filippoliverani.com](https://rails-fast-cache.filippoliverani.com)
+
 Your Rails cache store, with writes that don't make the request wait and reads that can skip the network. One line in `config/application.rb`, and `Rails.cache` stays the `ActiveSupport::Cache` store you already use.
 
 On Redis with a 0.8 ms round trip, `Rails.cache.write` of a 20 KB fragment returns in 14 µs instead of 924 µs. With the near cache on, a read takes 4.5 µs instead of 849 µs. The [benchmark](#benchmark) section has the setup and the full table.
