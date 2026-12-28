@@ -19,19 +19,27 @@ gem 'rails-fast-cache'
 config.cache_store = RailsFastCache.store(:redis_cache_store, url: ENV['REDIS_URL'])
 ```
 
-That's the whole setup. Every option `config.cache_store` accepts works here, passed as keywords.
+That's the whole setup. Every option `config.cache_store` accepts works here, passed as keywords. If the app already has a cache in production, read [Adding it to a running app](#adding-it-to-a-running-app) before you deploy.
 
 ## What changes
 
 - **Writes run in the background.** `write` and `fetch` hand the value to a background lane and return. Writes to one key keep the order you made them in, and a busy lane stores everything that queued up in one round trip. `:null_store` and `:memory_store` write on the calling thread, and so does any store built with [`async_writes: false`](#configuration).
 - **MessagePack instead of Marshal** as the default serializer on Redis, file and Memcache stores.
 - **Brotli instead of Zlib** as the default compressor on Redis, file and Memcache stores.
-- **An optional near cache** keeps recent values in the process's own memory, so repeated reads skip the backend entirely.
+- **Threads that miss the same key run the block once.** The others wait for its value. See [Coalesced misses](#coalesced-misses).
+
+The rest is off until you ask for it:
+
+- [Near cache](#near-cache): recent values stay in the process's own memory, so repeated reads skip the backend entirely.
+- [Expiring instead of deleting](#expiring-instead-of-deleting): one reader recomputes a hot key while the others get the old value.
+- [TTL jitter](#ttl-jitter): keys written together don't expire together.
+- [Versioned fetch](#versioned-fetch): one frozen copy per process of a large value that rarely changes.
+- [Circuit breaker](#circuit-breaker): reads stop waiting on a Redis that stopped answering.
 
 ## When not to use it
 
 - Another process must see every value the moment `write` returns. Background writes leave a short gap, described in [Consistency](#consistency). `async_writes: false` removes it, and the caller waits for the backend again. When only some writes need it, pass `sync: true` to those.
-- You cache custom classes and can't register MessagePack serializers for them. Pass `serializer: :marshal_7_1` to keep Marshal, or skip the gem.
+- You cache custom classes and can't give them [MessagePack serializers](#custom-classes). Pass `serializer: :marshal_7_1` to keep Marshal, or skip the gem.
 - You need every intermediate value of a key to reach the backend. A key written several times while its lane is busy is stored once, with the last value.
 
 ## Requirements
@@ -40,6 +48,19 @@ That's the whole setup. Every option `config.cache_store` accepts works here, pa
 - Rails 7.1+
 - Rails 8.1+ for `RailsFastCache::ExpireJob`
 - MessagePack serializers for any custom class you cache
+- The client gem your store needs, as in plain Rails: `redis` for `:redis_cache_store`, `dalli` for `:mem_cache_store`
+
+## Adding it to a running app
+
+The gem reads the entries stock Rails wrote. Stock Rails can't read all of the gem's: on an entry compressed with Brotli, which means most values over 1 KB, `read` and `fetch` raise `Zlib::DataError`. During a rolling deploy the old processes would hit those entries, and so would the whole app if you removed the gem later.
+
+Give the new store its own `namespace:`, so the two never share a key:
+
+```ruby
+config.cache_store = RailsFastCache.store(:redis_cache_store, url: ENV['REDIS_URL'], namespace: 'fast')
+```
+
+The cache starts cold, and until the deploy ends a `delete` in an old process does not reach the new entries.
 
 ## Configuration
 
@@ -49,7 +70,17 @@ That's the whole setup. Every option `config.cache_store` accepts works here, pa
 config.cache_store = RailsFastCache.store(:redis_cache_store, url: ENV['REDIS_URL'], expires_in: 1.day)
 ```
 
-Pass `:compressor` or `:serializer` to replace a default. When you pass `:coder`, neither default applies. `:memory_store` and `:null_store` keep Rails' own defaults, so a memory store copies values without serializing them.
+These options are the gem's own:
+
+| Option | Default | What it does |
+|---|---|---|
+| `async_writes:` | `true` | `false` keeps writes on the calling thread, as described below |
+| `coalesce:` | `true` | `false` lets every thread that misses a key run the block: [Coalesced misses](#coalesced-misses) |
+| `near_cache:` | off | `{ expires_in: 5 }` answers repeated reads from memory: [Near cache](#near-cache) |
+| `expires_in_jitter:` | `0` | a ratio, at least 0 and below 1, that spreads out expiries: [TTL jitter](#ttl-jitter) |
+| `circuit_breaker:` | off | `{}` stops calling a Redis that doesn't answer: [Circuit breaker](#circuit-breaker) |
+
+Pass `:compressor` or `:serializer` to replace a default. When you pass `:coder`, neither default applies. `:memory_store` and `:null_store` keep Rails' own defaults, so a memory store copies strings directly and passes hashes, arrays and other objects through Marshal.
 
 To keep writes on the calling thread, pass `async_writes: false`:
 
@@ -59,11 +90,38 @@ config.cache_store = RailsFastCache.store(:redis_cache_store, url: ENV['REDIS_UR
 
 `write`, `write_multi` and `delete` then run on the calling thread and return what Rails returns, no lane thread starts, and `flush` returns `true`. `expire`, `expire_matched`, `bump_version` and `fetch_versioned` still work. The option turns off background writes only: `near_cache`, `coalesce`, `circuit_breaker` and `expires_in_jitter` each have their own setting, and the MessagePack and Brotli defaults still apply.
 
+### Custom classes
+
+`write` and `fetch` raise `ActiveSupport::MessagePack::UnserializableObjectError` for an object MessagePack can't serialize. Give the class these two methods:
+
+```ruby
+class Money
+  attr_reader :cents
+
+  def initialize(cents) = @cents = cents
+
+  def to_msgpack_ext = cents.to_s
+  def self.from_msgpack_ext(string) = new(Integer(string))
+end
+```
+
+`serializer: :marshal_7_1` keeps Marshal for the whole store instead.
+
+### Settings
+
+These environment variables are read when the store is built. An invalid value raises `ArgumentError`.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `RAILS_FAST_CACHE_THREADS` | 3 | Number of lanes, one thread each. A key always lands on the same lane. |
+| `RAILS_FAST_CACHE_MAX_QUEUE` | 100 | Pending writes per lane, and the most a lane stores in one round trip. A full lane blocks the writer until it has room. |
+| `RAILS_FAST_CACHE_EXIT_TIMEOUT` | 10 | Seconds each store waits for its queued writes when the process exits. |
+
 ## Consistency
 
 Unless the store has `async_writes: false`, `write` and `fetch` return before the value is stored. A read of the same key right after can return the previous value or a miss.
 
-Inside a Rails request on Redis, Memcache and memory stores, Rails' local cache middleware closes that gap: a read after a write in the same request returns the new value. The gap stays for other threads, other processes, jobs and scripts that run outside the middleware, and for `:file_store`.
+Inside a Rails request on Redis and Memcache, Rails' local cache middleware closes that gap: a read after a write in the same request returns the new value. The gap stays for other threads, other processes, jobs and scripts that run outside the middleware, and for `:file_store`.
 
 Operations on one key run in the order they were called. `delete`, `increment`, `decrement`, `delete_multi`, `clear`, `cleanup`, `delete_matched`, `write(..., unless_exist: true)` and `write(..., sync: true)` wait for that key's queued writes (for `clear`, `cleanup` and `delete_matched`, all queued writes) and return what Rails returns.
 
@@ -83,9 +141,17 @@ A `write_multi` with more keys than the lanes hold (`RAILS_FAST_CACHE_THREADS` x
 
 Writes that queue up while a lane is busy go to the backend together once the lane is free: in one pipelined round trip on Redis, in one call per write on the other stores. A key written more than once in that window is stored once, with its last value.
 
-A failed background write goes to the cache logger and does not raise.
+A failed background write does not raise. On Redis it goes to the store's `error_handler`, which by default writes to the cache logger. On the other stores it goes to the cache logger.
 
 A delete skipped while the [circuit breaker](#circuit-breaker) is open leaves the entry in Redis, and readers get it again once Redis is back, as they do after a delete that times out.
+
+## Flushing and exit
+
+Each store flushes its queued writes when the process exits, for up to `RAILS_FAST_CACHE_EXIT_TIMEOUT` seconds. The store drops the writes still pending after that and logs an error. `exit!` and `SIGKILL` skip the flush.
+
+A forked process starts its own lanes, so the store works in a preloading server. Writes queued in the parent stay with the parent.
+
+`flush(timeout = nil)` waits for queued writes and returns `true` when they finished in time. `shutdown` flushes and stops the threads, and writes after it are synchronous.
 
 ## Near cache
 
@@ -102,6 +168,8 @@ Within one process the near cache closes the gap described above: `read`, `read_
 The other keys of `near_cache:` go to `ActiveSupport::Cache::MemoryStore`, so `size:` caps the memory of each process (32 MB by default).
 
 `read_multi` and `fetch_multi` answer the keys the process holds from memory and ask the backend for the rest in one call. A value they get from the backend stays in memory for `expires_in` seconds, or for the store's own `expires_in` when that is shorter, even when the entry was due to expire on the backend sooner.
+
+A background write that fails on the backend stays in the near cache of the process that made it until `expires_in` passes. Pass `sync: true` to a write that must not.
 
 ## Expiring instead of deleting
 
@@ -150,7 +218,7 @@ Fewer commands cost more work per value, so check this if you cache large ones:
 - **Server time grows with value size.** The script reads every value, and on Redis 8.4 or later writes it back. Marking 1,000 entries of 10 KB takes 38.4 ms, against 9.1 ms for entries under 100 bytes (see [Benchmark](#benchmark)).
 - **Replicas and the append-only file get the whole value on Redis 8.4 or later.** A 10 KB value adds about 10 KB to the file with `MSETEX`. `SETRANGE` adds about 120 bytes whatever the size.
 
-The store checks at build time that its coder lays entries out the way the script expects. A custom `coder:`, or a Rails version that changes the layout, falls back to reading and rewriting each entry. The script needs Lua scripting, which some managed Redis offerings turn off. There `expire` raises `Redis::CommandError`.
+The store checks at build time that its coder lays entries out the way the script expects. A custom `coder:`, or a Rails version that changes the layout, falls back to reading and rewriting each entry. The script needs Lua scripting, which some managed Redis offerings turn off. There, `expire` with `race_condition_ttl` raises `Redis::CommandError`. Without it, `expire` deletes nothing and returns `false`, and the store's `error_handler` gets the error.
 
 To mark an entry expired on the other stores, and on that fallback, `expire` reads the entry and writes it back. A value another process writes between the two is replaced by the old one, already expired, which costs one extra recompute.
 
@@ -218,13 +286,13 @@ With background writes the backend keeps every entry until the longest possible 
 
 ## `fetch_multi` and `race_condition_ttl`
 
-Rails' `fetch_multi` ignores `race_condition_ttl`: every caller that finds an entry expired recomputes it. With a positive `race_condition_ttl`, this gem's `fetch_multi` reads all the keys in one call, then runs `fetch` for each one it missed, so other readers get the old value while it recomputes. On `:memory_store` and `:file_store` it skips the batched read and runs `fetch` for every key, since Rails' batched read on those stores deletes the expired entries `fetch` would serve.
+Rails' `fetch_multi` ignores `race_condition_ttl`: every caller that finds an entry expired recomputes it. With a `race_condition_ttl` of at least one second, this gem's `fetch_multi` reads all the keys in one call, then runs `fetch` for each one it missed, so other readers get the old value while it recomputes. On `:memory_store` and `:file_store` it skips the batched read and runs `fetch` for every key, since Rails' batched read on those stores deletes the expired entries `fetch` would serve.
 
-That costs one backend read per missed key, and instrumentation emits one `cache_read_multi` event plus one `fetch` group per miss. Without `race_condition_ttl`, `fetch_multi` reads the keys in one call and [coalesces](#coalesced-misses) each miss. With `force: true`, or with `coalesce: false`, it is Rails' own.
+That costs one backend read per missed key, and instrumentation emits one `cache_read_multi` event plus one `fetch` group per miss. Without `race_condition_ttl`, `fetch_multi` reads the keys in one call and [coalesces](#coalesced-misses) each miss. With `force: true` it is Rails' own, and so it is with `coalesce: false` when there is no `race_condition_ttl`.
 
 ## Versioned fetch
 
-The near cache still copies a value on every read: a 1 MB value takes as long to read from it as from Redis on loopback. For large values that rarely change, like translations or configuration, `fetch_versioned` keeps one frozen copy per process:
+The near cache still copies a value on every read. A string is cheap to copy, but a hash or an array goes through Marshal, and a large one can take as long to read as it does from Redis on loopback. For large values that rarely change, like translations or configuration, `fetch_versioned` keeps one frozen copy per process:
 
 ```ruby
 translations = Rails.cache.fetch_versioned('i18n/translations', revalidate_after: 5) { load_translations }
@@ -271,9 +339,13 @@ config.cache_store = RailsFastCache.store(:redis_cache_store, url: ENV['REDIS_UR
 - While it is open, operations skip Redis and the `error_handler` and return what Rails returns on an error: `nil` for a read, `{}` for `read_multi`, `false` for a delete. `fetch` runs its block.
 - `error_timeout` seconds after the last failure, one operation goes to Redis and the others stay skipped. If it succeeds, the circuit closes. If it fails, the circuit stays open for another `error_timeout`.
 - Queued writes count too. While the circuit is open they are dropped without a log line.
-- `expire`, `expire_multi`, `expire_matched` and `delete_matched` try Redis on an open circuit too, and raise when it doesn't answer.
+- `expire_matched` and `delete_matched` try Redis on an open circuit too, and raise when it doesn't answer. So do `expire` and `expire_multi` with a `race_condition_ttl`. Without one, or on a store with a custom `coder:`, they are skipped and return `false` and `0`.
 - Both keys default to 5, so `circuit_breaker: {}` is enough. Without the option there is no breaker.
 - It works with a single-node `:redis_cache_store` only. On another store, or on `Redis::Distributed`, the option raises `ArgumentError`. The gem consumes the option, so redis-client's own `circuit_breaker` never sees it.
+
+## Instrumentation
+
+`cache_write.active_support` and `cache_write_multi.active_support` fire on the calling thread. Their duration does not include the backend write, except for a synchronous `write_multi`, a `write` with `sync: true` or `unless_exist: true`, and every write on a store that writes on the calling thread.
 
 ## Benchmark
 
@@ -290,6 +362,17 @@ config.cache_store = RailsFastCache.store(:redis_cache_store, url: ENV['REDIS_UR
 | write until stored, loopback | 57.2 | 13.8 | 15.3 |
 | write until stored, 0.8 ms round trip | 924 | 53.5 | 47.3 |
 
+To run it yourself, against Redis on `localhost:6379`:
+
+```sh
+bundle exec ruby benchmarks/rails_fast_cache.rb
+
+ruby benchmarks/delay_proxy.rb 16379 0.0005 &
+REDIS_URL=redis://127.0.0.1:16379/0 ROUNDS=10 bundle exec ruby benchmarks/rails_fast_cache.rb
+```
+
+The proxy listens on port 16379 and holds each reply for 0.5 ms, which made the 0.8 ms round trip in the table once the proxy's own overhead was added. The scripts write under their own namespaces and delete what they wrote.
+
 The gain on writes is what the caller stops waiting for. A tight loop of writes fills the lanes, and each lane then stores what queued up in one round trip.
 
 `benchmarks/expire.rb` expires 1000 keys holding the same fragment on Redis on loopback, median of 7 runs: 9.1 ms with the script on Redis 8.12, 93.6 ms reading and rewriting each entry (the fallback), and 1.2 ms for `delete_multi` of the same keys. The fragment compresses to under 100 bytes. With values that take 10 KB each once stored, the script takes 38.4 ms. Without `race_condition_ttl` it deletes them in 2.9 ms with the script, 11.5 ms on Redis with a custom `coder:`, and 42.1 ms on Memcache.
@@ -298,25 +381,10 @@ The gain on writes is what the caller stops waiting for. A tight loop of writes 
 
 Against a server that accepts connections and never answers, every read took 2008 to 2024 ms without a breaker. With `circuit_breaker: { error_threshold: 3 }`, the first three reads took 2006 to 2011 ms, the next five took under 1 ms, and a read on the open circuit took a median of 4 µs over 2000 reads.
 
-## Settings
+## Upgrading from 4.0
 
-All three are read when the store is built. An invalid value raises `ArgumentError`.
-
-| Variable | Default | Meaning |
-|---|---|---|
-| `RAILS_FAST_CACHE_THREADS` | 3 | Number of lanes, one thread each. A key always lands on the same lane. |
-| `RAILS_FAST_CACHE_MAX_QUEUE` | 100 | Pending writes per lane, and the most a lane stores in one round trip. A full lane blocks the writer until it has room. |
-| `RAILS_FAST_CACHE_EXIT_TIMEOUT` | 10 | Seconds each store waits for its queued writes when the process exits. |
-
-## Flushing and exit
-
-Each store flushes its queued writes when the process exits, for up to `RAILS_FAST_CACHE_EXIT_TIMEOUT` seconds. The store drops the writes still pending after that and logs an error. `exit!` and `SIGKILL` skip the flush.
-
-`flush(timeout = nil)` waits for queued writes and returns `true` when they finished in time. `shutdown` flushes and stops the threads, and writes after it are synchronous.
-
-## Instrumentation
-
-`cache_write.active_support` and `cache_write_multi.active_support` fire on the calling thread. Their duration does not include the backend write, except for a synchronous `write_multi`, a `write` with `sync: true`, and every write on a store that writes on the calling thread.
+- `expire`, `expire_multi` and `expire_matched` with `race_condition_ttl` take Redis longer on large values, and on Redis 8.4 or later they send each whole value to the replicas and the append-only file. [Expiring instead of deleting](#expiring-instead-of-deleting) has the figures.
+- With `race_condition_ttl` they skip a key that holds another Redis type, like a list, instead of raising `Redis::WrongTypeError`.
 
 ## Upgrading from 3.x
 
@@ -335,5 +403,26 @@ Each store flushes its queued writes when the process exits, for up to `RAILS_FA
 - `write_multi` returns the hash it was given.
 - `cache_write` events fire on the calling thread and exclude backend time.
 - Queued writes are flushed at exit.
+- Threads that miss the same key at the same time run the block once. Pass `coalesce: false` to keep one run per thread.
 - `concurrent-ruby` is no longer a direct dependency.
 - Ruby 3.2+ is required.
+
+## Development
+
+```sh
+bundle install
+bundle exec rake
+```
+
+`rake` runs RuboCop, the specs and `bundle:audit`. The specs need Redis 8.4 or later on `localhost:6379` and memcached on `localhost:11211`. They write to Redis database 0 and delete keys there, so point `REDIS_URL` at another server if yours holds data you want to keep.
+
+The site in `site/` quotes this README, and its build fails when a quoted line is missing here:
+
+```sh
+node --test site/*.test.mjs
+cd site && npm ci && npm run build
+```
+
+## License
+
+[MIT](LICENSE.txt)

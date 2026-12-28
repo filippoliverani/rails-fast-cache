@@ -7,7 +7,7 @@ import rubik from "../fonts/rubik-latin-wght-normal.woff2?url";
 import jetbrainsMono from "../fonts/jetbrains-mono-latin-wght-normal.woff2?url";
 
 const title = "rails-fast-cache: Rails.cache writes that don't wait";
-const description = "A Ruby gem that wraps your Rails cache store: writes run in the background, and a near cache answers repeated reads from the process's own memory.";
+const description = "A Ruby gem that extends your Rails cache store: writes run in the background, and a near cache answers repeated reads from the process's own memory.";
 const caption = "Microseconds per call, stock Rails against rails-fast-cache";
 const card = new URL("/card.png", Astro.site).href;
 const github = "https://github.com/filippoliverani/rails-fast-cache";
@@ -110,6 +110,10 @@ const sentences = (...facts) => facts.map((fact) => `${html(fact)}.`).join(" ");
           Values stay in the process's memory and answer reads from there. <code>expires_in</code> is how long a process may keep answering after another process changed a value; keys that change with their content, like Rails fragment and Active Record cache keys, are never stale. <code>size:</code> caps the memory of each process.
         </Feature>
 
+        <Feature name="Expiring" title="Refresh a hot key without a stampede" code={features.expire}>
+          Deleting a hot key sends every reader to recompute it at once. <code>expire</code> keeps the old value for <code>race_condition_ttl</code> seconds. The first <code>fetch</code> with <code>race_condition_ttl</code> recomputes, and the other readers get the old value until it is done. <code>expire_matched</code> takes a glob on a single-node Redis or a memory store, and <code>ExpireJob</code> walks globs in the background.
+        </Feature>
+
         <Feature name="Coalesced misses" title="One block per missed key" code={features.coalesce}>
           When threads of one process miss the same key at the same time, only the first runs the block, and the others return its value. The store writes the key once. It is on by default for <code>fetch</code> and <code>fetch_multi</code>; this line turns it off.
         </Feature>
@@ -154,6 +158,7 @@ const sentences = (...facts) => facts.map((fact) => `${html(fact)}.`).join(" ");
 <span class="comment"># config/application.rb</span>
 {install.config}</code></pre>
             <p set:html={sentences(install.options)} />
+            <p>If the app already has a cache in production, give the new store its own <code>namespace:</code>. Stock Rails raises an error on entries compressed with Brotli, so old processes must not read them. <a href={`${github}#adding-it-to-a-running-app`}>Adding it to a running app</a>.</p>
           </div>
         </div>
       </section>

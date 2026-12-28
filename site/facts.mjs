@@ -15,6 +15,11 @@ export const headline = [
 
 export const features = {
   nearCache: "config.cache_store = RailsFastCache.store(:redis_cache_store, url: ENV['REDIS_URL'], near_cache: { expires_in: 5 })",
+  expire: [
+    "Rails.cache.expire('products/42', race_condition_ttl: 10)",
+    "Rails.cache.expire_matched('views/products*', race_condition_ttl: 10)",
+    "RailsFastCache::ExpireJob.perform_later('views/products*', 'views/categories*', race_condition_ttl: 10)",
+  ],
   coalesce: "config.cache_store = RailsFastCache.store(:redis_cache_store, url: ENV['REDIS_URL'], coalesce: false)",
   circuitBreaker: "config.cache_store = RailsFastCache.store(:redis_cache_store, url: ENV['REDIS_URL'], circuit_breaker: { error_threshold: 5, error_timeout: 5 })",
   jitter: "config.cache_store = RailsFastCache.store(:redis_cache_store, url: ENV['REDIS_URL'], expires_in_jitter: 0.05)",
@@ -29,6 +34,7 @@ export const requirements = [
   "Rails 7.1+",
   "Rails 8.1+ for `RailsFastCache::ExpireJob`",
   "MessagePack serializers for any custom class you cache",
+  "The client gem your store needs, as in plain Rails: `redis` for `:redis_cache_store`, `dalli` for `:mem_cache_store`",
 ];
 
 // Rows as README writes them; the page splits them into cells.
