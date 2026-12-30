@@ -6,16 +6,18 @@ import "../styles/site.css";
 import rubik from "../fonts/rubik-latin-wght-normal.woff2?url";
 import jetbrainsMono from "../fonts/jetbrains-mono-latin-wght-normal.woff2?url";
 
-const title = "rails-fast-cache: Rails.cache writes that don't wait";
-const description = "A Ruby gem that extends your Rails cache store on Redis, Memcache or file: writes run in the background, and a near cache answers repeated reads from memory.";
+const title = "rails-fast-cache: Rails cache gem with background writes";
+const description = "Extends your Rails cache store on Redis, Memcache or file: writes run in the background, and an optional near cache answers repeated reads from memory.";
 const caption = "Microseconds per call, stock Rails against rails-fast-cache";
 const card = new URL("/card.png", Astro.site).href;
 const github = "https://github.com/filippoliverani/rails-fast-cache";
 const rubygems = "https://rubygems.org/gems/rails-fast-cache";
+const home = "https://filippoliverani.com/";
+const author = { "@type": "Person", name: "Filippo Liverani", url: home, sameAs: ["https://github.com/filippoliverani", "https://www.linkedin.com/in/filippoliverani"] };
 const structuredData = JSON.stringify({
   "@context": "https://schema.org",
   "@graph": [
-    { "@type": "WebSite", name: "rails-fast-cache", url: Astro.site.href },
+    { "@type": "WebSite", name: "rails-fast-cache", url: Astro.site.href, description, author },
     {
       "@type": "SoftwareSourceCode",
       name: "rails-fast-cache",
@@ -27,7 +29,7 @@ const structuredData = JSON.stringify({
       programmingLanguage: "Ruby",
       runtimePlatform: "Ruby on Rails",
       license: "https://opensource.org/license/mit",
-      author: { "@type": "Person", name: "Filippo Liverani", url: "https://filippoliverani.com" },
+      author,
     },
   ],
 });
@@ -186,7 +188,7 @@ const sentences = (...facts) => facts.map((fact) => `${html(fact)}.`).join(" ");
 
     <footer>
       <div class="wrap">
-        <p>MIT. Made by Filippo Liverani. <a href={github}>Source on GitHub</a>.</p>
+        <p>MIT. Made by <a href={home}>Filippo Liverani</a>. <a href={github}>Source on GitHub</a>.</p>
       </div>
     </footer>
   </body>
